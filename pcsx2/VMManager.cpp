@@ -1458,7 +1458,13 @@ bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 				else if (jvsmode == "racing")    mode = JVS_MODE::DRIVE;
 				else if (jvsmode == "standard")  mode = JVS_MODE::STANDARD;
 				else if (jvsmode == "twinstick") mode = JVS_MODE::TWINSTICK;
-				else                             mode = JVS_MODE::DEFAULT; // unknown override string
+				else if (jvsmode == "touch" || jvsmode == "touchscreen") mode = JVS_MODE::TOUCH;
+				else
+				{
+					// unknown override string: don't drop the game's own I/O board, derive it from the gameid
+					Console.Warning("ACGAME: unknown jvsmode '%s', using the gameid's mode", jvsmode.c_str());
+					mode = ACJV::ResolveModeFromGameId(s_serial);
+				}
 
 				// Attach the 2nd GunCon2 only for 2-player games, so 1-player cabinets show no extra crosshair.
 				const bool lightgun = (mode == JVS_MODE::LIGHTGUN);
