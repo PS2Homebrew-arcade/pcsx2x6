@@ -1469,8 +1469,17 @@ bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 				// Attach the 2nd GunCon2 only for 2-player games, so 1-player cabinets show no extra crosshair.
 				const bool lightgun = (mode == JVS_MODE::LIGHTGUN);
 				const bool two_gun = lightgun && ACJV::GetGunMapping().p2_start != 0;
-				Host::SetBaseStringSettingValue("USB1", "Type", lightgun ? "guncon2" : "None");
-				Host::SetBaseStringSettingValue("USB2", "Type", two_gun ? "guncon2" : "None");
+				// Only manage the GunCon2 slots: a user device (USB keyboard/mouse, etc.) on a port the game
+				// doesn't need for a gun is left alone instead of being reset to None.
+				const auto set_gun_port = [](const char* section, bool want_gun) {
+					const bool has_gun = (Host::GetBaseStringSettingValue(section, "Type", "None") == "guncon2");
+					if (want_gun && !has_gun)
+						Host::SetBaseStringSettingValue(section, "Type", "guncon2");
+					else if (!want_gun && has_gun)
+						Host::SetBaseStringSettingValue(section, "Type", "None");
+				};
+				set_gun_port("USB1", lightgun);
+				set_gun_port("USB2", two_gun);
 				ACJV::SetMode(mode);
 				Console.WriteLn(Color_Green, "ACGAME: jvsmode=%s -> JVS device mode %d%s",
 					jvsmode.empty() ? "(derived from gameid)" : jvsmode.c_str(),
