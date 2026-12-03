@@ -8,6 +8,7 @@
 #include "Settings/AdvancedSettingsWidget.h"
 #include "Settings/AudioSettingsWidget.h"
 #include "Settings/BIOSSettingsWidget.h"
+#include "Settings/CardReaderSettingsWidget.h"
 #include "Settings/DEV9SettingsWidget.h"
 #include "Settings/EmulationSettingsWidget.h"
 #include "Settings/FolderSettingsWidget.h"
@@ -25,6 +26,7 @@
 #include "SettingsWindow.h"
 
 #include "pcsx2/Achievements.h"
+#include "pcsx2/DEV9/ACCardReader.h"
 #include "pcsx2/GameList.h"
 #include "pcsx2/Host.h"
 #include "pcsx2/INISettingsInterface.h"
@@ -169,6 +171,14 @@ void SettingsWindow::setupUi(const GameList::Entry* game)
 		QStringLiteral("memcard-line"),
 		tr("<strong>Memory Card Settings</strong><hr>Create and configure Memory Cards here.<br><br>Mouse over an option for "
 		   "additional information, and Shift+Wheel to scroll this panel."));
+
+	if (!isPerGameSettings() || ACCardReader::GetReaderInfo(m_serial))
+	{
+		addWidget(new CardReaderSettingsWidget(this, m_ui.settingsContainer), tr("Card Reader"), QStringLiteral("memcard-line"),
+			tr("<strong>Card Reader Settings</strong><hr>Arcade card readers: magnetic/printed card readers and IC (contactless, "
+			   "NFC class) card readers. Emulate the reader inside PCSX2x6 or connect it to an external reader through a pipe, and "
+			   "manage the card files.<br><br>Mouse over an option for additional information."));
+	}
 
 	addWidget(m_dev9_settings = new DEV9SettingsWidget(this, m_ui.settingsContainer), tr("Network & HDD"), QStringLiteral("global-line"),
 		tr("<strong>Network & HDD Settings</strong><hr>These options control the network connectivity and internal HDD storage of the "

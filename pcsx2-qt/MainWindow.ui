@@ -103,6 +103,7 @@
     <addaction name="actionAudioSettings"/>
     <addaction name="actionMemoryCardSettings"/>
     <addaction name="actionDEV9Settings"/>
+    <addaction name="actionCardReaderSettings"/>
     <addaction name="actionFolderSettings"/>
     <addaction name="actionAchievementSettings"/>
     <addaction name="separator"/>
@@ -706,6 +707,14 @@
    </property>
    <property name="text">
     <string>&amp;Network &amp;&amp; HDD</string>
+   </property>
+  </action>
+  <action name="actionCardReaderSettings">
+   <property name="icon">
+    <iconset theme="memcard-line"/>
+   </property>
+   <property name="text">
+    <string>&amp;Card Reader</string>
    </property>
   </action>
   <action name="actionFolderSettings">
