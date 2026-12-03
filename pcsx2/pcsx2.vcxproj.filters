@@ -887,6 +887,15 @@
     <ClCompile Include="DEV9\ACATAPI.cpp">
       <Filter>System\Ps2\ACMMIO</Filter>
     </ClCompile>
+    <ClCompile Include="DEV9\ACCardReader.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
+    <ClCompile Include="DEV9\ACSanwaPrinter.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
+    <ClCompile Include="DEV9\ACCardFile.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
     <ClCompile Include="DEV9\ACJV.cpp">
       <Filter>System\Ps2\ACMMIO</Filter>
     </ClCompile>

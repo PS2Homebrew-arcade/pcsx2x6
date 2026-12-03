@@ -85,8 +85,10 @@
 
 #include "DEV9/ACATA.h"
 #include "DEV9/ACATAPI.h"
+#include "DEV9/ACCardReader.h"
 #include "DEV9/ACJV.h"
 #include "DEV9/ACSRAM.h"
+#include "DEV9/ACUART.h"
 
 namespace VMManager
 {
@@ -1942,6 +1944,7 @@ void VMManager::Shutdown(bool save_resume_state)
 	s_sys256_mode = false;
 	ClearELFInfo();
 	CDVDsys_ClearFiles();
+	ACUART::SetupGameHandler({}); // unplug the card reader (closes an external reader pipe)
 
 	{
 		std::unique_lock lock(s_info_mutex);
@@ -3436,6 +3439,7 @@ void VMManager::CheckForConfigChanges(const Pcsx2Config& old_config)
 		CheckForPatchConfigChanges(old_config);
 		SPU2::CheckForConfigChanges(old_config);
 		CheckForDEV9ConfigChanges(old_config);
+		ACCardReader::CheckForConfigChanges(old_config);
 		CheckForMemoryCardConfigChanges(old_config);
 		USB::CheckForConfigChanges(old_config);
 	}

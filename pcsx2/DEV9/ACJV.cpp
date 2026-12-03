@@ -2,6 +2,7 @@
 #include "ACMACROS.h"
 #include "ACJV.h"
 #include "ACUART.h"
+#include "ACCardReader.h"
 #include "Config.h"
 #include "Host.h"
 #include "Input/InputManager.h"
@@ -360,6 +361,22 @@ void ACJV::Write16(u32 addr, u16 val) {
 u16 ACJV::coin[2] = {0, 0};
 static u16 m_jvsSystemButtonState = 0;
 static u16 m_jvsButtonState[JVS_PLAYER_COUNT] = {};
+
+// Motorized card shutter (cabinets whose reader table row sets `shutter`), wired to the FCB board:
+// motor on general-purpose output byte 0 bit 4, three cam sensors on P1 switch byte 0:
+// bit 3 (A, must rise within 600 polls), bit 0 (B, "CS") and bit 2 (C), both within 3600 polls
+// (Zennou Training namcoV290RW*, 0x154aa0). The motor turns a cam; each sensor sees one window.
+static bool s_shutter = false;
+static u8 s_shutter_motor = 0;
+static u32 s_shutter_phase = 0;
+static constexpr u32 SHUTTER_TURN = 120; // polls per cam turn (~2 s); the real timing is unknown
+static u8 ShutterSensors()
+{
+	if (s_shutter_motor & 0x10)
+		s_shutter_phase = (s_shutter_phase + 1) % SHUTTER_TURN;
+	const u32 q = s_shutter_phase * 4 / SHUTTER_TURN;
+	return (q == 0) ? 0x08 : (q == 1) ? 0x01 : (q == 2) ? 0x04 : 0x00;
+}
 static u8 m_testButtonState = 0;
 static u16 m_jvsScreenPosX[JVS_PLAYER_COUNT] = {};
 static u16 m_jvsScreenPosY[JVS_PLAYER_COUNT] = {};
@@ -617,6 +634,10 @@ void ACJV::SetGameId(const std::string& gameid)
 	s_gameid = gameid;
 	// Clean slate: zero all input state on game switch within the emulator
 	ACUART::SetupGameHandler(gameid);
+	const ACCardReader::ReaderInfo* reader = ACCardReader::GetReaderInfo(gameid);
+	s_shutter = reader && reader->shutter;
+	s_shutter_motor = 0;
+	s_shutter_phase = 0;
 	ACJV::coin[0] = 0;
 	ACJV::coin[1] = 0;
 	m_jvsButtonState[0] = 0;
@@ -1005,6 +1026,17 @@ void do_jvs_packet(const u8* input, u8* output) {
 				(*output++) = 0x01; //channels
 
 				(*dstSize) += 4;
+
+				//GPIO for the card shutter motor
+				if (s_shutter)
+				{
+					(*output++) = 0x12; //GPIO output
+					(*output++) = 0x08; //slot(?) count
+					(*output++) = 0x00;
+					(*output++) = 0x00;
+
+					(*dstSize) += 4;
+				}
 			}
 			(*output++) = 0x00; //End of features
 
@@ -1042,6 +1074,8 @@ void do_jvs_packet(const u8* input, u8* output) {
 			u16 p1btn = m_jvsButtonState[0] | m_jvsMacroButtonState[0];
 			if (s_lightgun_link_2p)
 				p1btn |= m_gunMapping->link_2p; // test menu reads it as LINK AS : 2 (RIGHT)
+			if (s_shutter)
+				p1btn = (p1btn & ~0x0D) | ShutterSensors();
 			(*output++) = static_cast<u8>(p1btn);      //Player 1
 			(*output++) = static_cast<u8>(p1btn >> 8); //Player 1
 			(*dstSize) += 4;
@@ -1243,6 +1277,7 @@ void do_jvs_packet(const u8* input, u8* output) {
 				{
 					int p1Recoil = (gpvalue >= 0x50) ? 1 : 0;
 					(void)p1Recoil;
+					s_shutter_motor = gpvalue;
 				}
 			}
 

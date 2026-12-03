@@ -2420,6 +2420,8 @@ std::string EmuFolders::GetOverridableResourcePath(std::string_view name)
 }
 
 
+const char* Pcsx2Config::ArcadeOptions::CardReaderBackendNames[] = {"Native", "External", "Disabled", nullptr};
+
 void Pcsx2Config::ArcadeOptions::LoadSave(SettingsWrapper& wrap)
 {
 	{
@@ -2428,6 +2430,13 @@ void Pcsx2Config::ArcadeOptions::LoadSave(SettingsWrapper& wrap)
 		SettingsWrapEntry(RAMVerboseReads);
 		SettingsWrapEntry(SRAMVerboseReads);
 		SettingsWrapEntry(UARTVerbose);
+	}
+	{
+		SettingsWrapSection("CardReader");
+		SettingsWrapEnumEx(CardReaderBackend, "Backend", CardReaderBackendNames);
+		SettingsWrapEntryEx(CardReaderPipe, "Pipe");
+		SettingsWrapEntryEx(CardReaderFolder, "Folder");
+		SettingsWrapEntryEx(CardReaderKeepOriginal, "KeepOriginalBin");
 	}
 }
 
@@ -2441,5 +2450,9 @@ bool Pcsx2Config::ArcadeOptions::operator==(const ArcadeOptions& right) const
 	return OpEqu(ATAVerboseReads) &&
 		   OpEqu(RAMVerboseReads) &&
 		   OpEqu(UARTVerbose) &&
+		   OpEqu(CardReaderBackend) &&
+		   OpEqu(CardReaderPipe) &&
+		   OpEqu(CardReaderFolder) &&
+		   OpEqu(CardReaderKeepOriginal) &&
 		   OpEqu(SRAMVerboseReads);
 }

@@ -325,6 +325,9 @@ set(pcsx2DEV9Sources
 	DEV9/ACATA_IO.cpp
 	DEV9/ACATA_IO_CHD.cpp
 	DEV9/ACATAPI.cpp
+	DEV9/ACCardReader.cpp
+	DEV9/ACCardFile.cpp
+	DEV9/ACSanwaPrinter.cpp
 	DEV9/ACJV.cpp
 	DEV9/ACUART.cpp
 	DEV9/ACUART_GLUE.cpp
@@ -333,6 +336,11 @@ set(pcsx2DEV9Sources
 
 # DEV9 headers
 set(pcsx2DEV9Headers
+	DEV9/ACCardFile.h
+	DEV9/ACCardReader.h
+	DEV9/ACNamcoICCard.h
+	DEV9/ACSanwaCrp.h
+	DEV9/ACSanwaPrinter.h
 	DEV9/AdapterUtils.h
 	DEV9/ATA/ATA.h
 	DEV9/ATA/HddCreate.h
