@@ -8,6 +8,7 @@
 #include "IopDma.h"
 #include "ACATA.h"
 #include "ACCORE.h"
+#include "ACMnFlash.h"
 #include "ACUART.h"
 #include "ACJV.h"
 #include "ACRAM.h"
@@ -1095,7 +1096,10 @@ void DEV9readDMA8Mem(u32* pMem, int size)
 		ACCORE::intr(ACCORE::INTRN_ATA);
 	} else {
 		u32 dma_target = psxHu32(0x1410); // check if DMA targets ACRAM (0x14xxxxxx)
-		if ((dma_target & 0xFF000000) == 0x14000000) {
+		if (ACMnFlash::IsDmaPort(dma_target)) {
+			ACMnFlash::DmaRead(reinterpret_cast<u8*>(pMem), size);
+			psxDMA8Interrupt();
+		} else if ((dma_target & 0xFF000000) == 0x14000000) {
 			int bank = ACRAM::BankFromDmaTarget(dma_target);
 			ACRAM::DmaRead(pMem, size, bank);
 			psxDMA8Interrupt();
@@ -1140,6 +1144,11 @@ void DEV9writeDMA8Mem(u32* pMem, int size)
 	}
 
 	u32 dma_target_w = psxHu32(0x1410);
+	if (ACMnFlash::IsDmaPort(dma_target_w)) {
+		ACMnFlash::DmaWrite(reinterpret_cast<const u8*>(pMem), size);
+		psxDMA8Interrupt();
+		return;
+	}
 	if ((dma_target_w & 0xFF000000) == 0x14000000) {
 		int bank = ACRAM::BankFromDmaTarget(dma_target_w);
 		ACRAM::DmaWrite(pMem, size, bank);

@@ -87,6 +87,7 @@
 #include "DEV9/ACATAPI.h"
 #include "DEV9/ACCardReader.h"
 #include "DEV9/ACJV.h"
+#include "DEV9/ACMnFlash.h"
 #include "DEV9/ACSRAM.h"
 #include "DEV9/ACUART.h"
 
@@ -1456,6 +1457,7 @@ bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 				s_elf_override = Path::Combine(basedir, INI.GetStringValue("data", "elf", "boot.elf"));
 				EmuConfig.CurrentGameArgs = INI.GetStringValue("data", "args");
 				ACSRAM::filepath = Path::Combine(basedir, INI.GetStringValue("data", "sram", "sram.bin"));
+				ACMnFlash::filepath = Path::Combine(basedir, "mnflash.bin");
 				// JVS device mode: an explicit jvsmode= in the .acgame overrides (force/legacy); otherwise it is
 				// derived from the gameid alone (ACJV::ResolveModeFromGameId), so a .acgame needs only its gameid.
 				std::string jvsmode = INI.GetStringValue("data", "jvsmode", "");

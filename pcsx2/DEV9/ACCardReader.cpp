@@ -9,6 +9,7 @@
 #include "ACSanwaPrinter.h"
 #include "ACUART.h"
 #include "ACUART_GLUE.h"
+#include "Host.h"
 #include "R3000A.h"
 
 #include "common/Console.h"
@@ -56,6 +57,8 @@ static constexpr ACCardReader::ReaderInfo s_readers[] = {
 	{"NM00022", "THE IDOLM@STER",                SANWA_CRP, 1, false, true,  0,     "crp1231"},
 	{"NM00036", "Zennou Training (Whole Brain)", SANWA_CRP, 1, true,  true,  0,     "crp1231"},
 	{"NM00027", "Super Dragon Ball Z",           EXCARD_IC, 2, false, true,  624,   "excard"},
+	{"NM00019", "Tekken 5 / 5.1",                EXCARD_IC, 2, false, true,  624,   "excard"},
+	{"NM00026", "Tekken 5 Dark Resurrection",    EXCARD_IC, 2, false, true,  624,   "excard"},
 };
 #undef SANWA_CRP
 #undef EXCARD_IC
@@ -175,14 +178,17 @@ std::string ACCardReader::CreateCard(std::string_view serial, const std::string&
 		return {};
 	// Namco IC: a blank card with UID/signature/serial is formatted by the game on first use.
 	std::vector<u8> img(info->card_size, 0);
-	if (serial == "NM00027")
+	if (info->protocol == Protocol::Excard)
 	{
 		std::random_device rd;
 		u8 uid[8];
 		for (u8& b : uid)
 			b = static_cast<u8>(rd());
 		uid[0] = 0x04; // NXP-style manufacturer byte, cosmetic
-		img = ACNamcoICCard::NewBlank(uid, rd() % 100000000);
+		const ACNamcoICCard::Title title = (serial == "NM00027") ? ACNamcoICCard::Title::SDBZ : ACNamcoICCard::Title::Tekken5;
+		// Tekken cards are issued for the cabinet's region, read off the dongle the game last booted with.
+		const u8 region = ACNamcoICCard::Tekken5Region(Host::GetBaseStringSettingValue("MemoryCards", "Slot1_Filename"));
+		img = ACNamcoICCard::NewBlank(uid, rd() % 100000000, title, region);
 	}
 	ACCardFile::Card card;
 	card.data = std::move(img);

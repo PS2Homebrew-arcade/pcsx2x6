@@ -8,9 +8,10 @@
 #include <cstring>
 #include <deque>
 #include <iterator>
+#include <string_view>
 #include <vector>
 
-// Namco IC card R/W on the EXCARD board (Super Dragon Ball Z, NM00027; later Tekken). Pure: bytes in,
+// Namco IC card R/W on the EXCARD board (Super Dragon Ball Z NM00027, Tekken 5 NM00019/NM00026). Pure: bytes in,
 // bytes out, no I/O, so it can be tested alone.
 //   Host packet: 00 CMD LEN_hi LEN_lo payload[LEN] BCC   (BCC = XOR of all prior bytes)
 //   Reply:       00 CMD LEN_hi LEN_lo ST_hi ST_lo data[LEN-2] BCC
@@ -34,13 +35,38 @@ namespace ACNamcoICCard
 		return x;
 	}
 
+	// Which game's card: they differ only in the page 4 title signature.
+	enum class Title : u8
+	{
+		SDBZ, // 95 71 54 1x
+		Tekken5, // Tekken 5 / 5.1 / DR: 76 50 99 rd, r = region, d = digit sum of page 4 bytes 4-7 mod 10
+	};
+
+	// Tekken 5's cabinet region: the dongle's PS2AC02 tag (JPN, EXP1, EXP2, EXP3). A card only works in
+	// cabinets of the region it was issued for.
+	inline u8 Tekken5Region(std::string_view dongle_name)
+	{
+		return dongle_name.find("TE53") != std::string_view::npos ? 2 : 0;
+	}
+
+	// Page 4 bytes 0-3 for a Tekken 5 card whose page 4 bytes 4-7 are 'info' (both big-endian).
+	inline u32 Tekken5Signature(u32 info, u8 region = 0)
+	{
+		u32 sum = 0;
+		for (u32 i = 0; i < 8; i++)
+			sum += (info >> (i * 4)) & 0xF;
+		static constexpr u32 r[4] = {0x10, 0x20, 0x30, 0x30}; // what the game expects per region
+		return 0x76509900u | r[region & 3] | (sum % 10);
+	}
+
 	// A card the game accepts as unregistered (it formats it on first use).
-	inline std::vector<u8> NewBlank(const u8 (&uid)[8], u32 serial)
+	inline std::vector<u8> NewBlank(const u8 (&uid)[8], u32 serial, Title title = Title::SDBZ, u8 region = 0)
 	{
 		std::vector<u8> img(CARD_SIZE, 0);
 		std::memcpy(img.data(), uid, 8);
-		static constexpr u8 sig[4] = {0x95, 0x71, 0x54, 0x10};
-		std::memcpy(&img[4 * PAGE], sig, 4);
+		const u32 sig = (title == Title::Tekken5) ? Tekken5Signature(0, region) : 0x95715410u;
+		for (u32 i = 0; i < 4; i++)
+			img[4 * PAGE + i] = static_cast<u8>(sig >> (24 - i * 8)); // big-endian
 		for (u32 i = 0; i < 4; i++)
 			img[6 * PAGE + 4 + i] = static_cast<u8>(serial >> (24 - i * 8)); // big-endian
 		return img;
@@ -124,7 +150,29 @@ namespace ACNamcoICCard
 					dirty = true;
 					return Reply(out, cmd, 0);
 				}
-				default: // AUTH, READ, WRITE, DECREMENT, ...: in the table, never sent by the game
+				case 0x24: // READ one page (Tekken 5): handle, u16 page, 4 pad
+				{
+					if (card.empty() || !selected || n < 4 || ((p[0] << 8) | p[1]) != HANDLE)
+						return Error(out);
+					const u32 page = (p[2] << 8) | p[3];
+					if (page >= PAGES)
+						return Error(out);
+					return Reply(out, cmd, 0, &card[page * PAGE], PAGE);
+				}
+				case 0x25: // WRITE one page (Tekken 5): handle, u32 page, 8 data bytes, 2 pad
+				{
+					if (card.empty() || !selected || n < 14 || ((p[0] << 8) | p[1]) != HANDLE)
+						return Error(out);
+					const u32 page = (p[2] << 24) | (p[3] << 16) | (p[4] << 8) | p[5];
+					if (page >= PAGES)
+						return Error(out);
+					if (page < FIRST_WRITABLE_PAGE)
+						return Reply(out, cmd, 2);
+					std::memcpy(&card[page * PAGE], p + 6, PAGE);
+					dirty = true;
+					return Reply(out, cmd, 0);
+				}
+				default: // AUTH, READ, DECREMENT, ...: in the table, never sent by the games
 					return Error(out);
 			}
 		}

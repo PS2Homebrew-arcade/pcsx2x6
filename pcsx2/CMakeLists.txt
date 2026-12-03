@@ -329,6 +329,7 @@ set(pcsx2DEV9Sources
 	DEV9/ACCardFile.cpp
 	DEV9/ACSanwaPrinter.cpp
 	DEV9/ACJV.cpp
+	DEV9/ACMnFlash.cpp
 	DEV9/ACUART.cpp
 	DEV9/ACUART_GLUE.cpp
 	DEV9/ACCORE.cpp
@@ -338,6 +339,7 @@ set(pcsx2DEV9Sources
 set(pcsx2DEV9Headers
 	DEV9/ACCardFile.h
 	DEV9/ACCardReader.h
+	DEV9/ACMnFlash.h
 	DEV9/ACNamcoICCard.h
 	DEV9/ACSanwaCrp.h
 	DEV9/ACSanwaPrinter.h
