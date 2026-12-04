@@ -54,7 +54,7 @@ static constexpr ACCardReader::ReaderInfo s_readers[] = {
 	{"NM00014", "Dragon Chronicle",              SANWA_CRP, 1, true,  true,  0,     "crp1231"},
 	{"NM00020", "Dragon Chronicle Online",       SANWA_CRP, 1, true,  true,  0,     "crp1231"},
 	{"NM00021", "Cobra: The Arcade",             SANWA_CRP, 1, false, true,  0,     "crp1231"},
-	{"NM00022", "THE IDOLM@STER",                SANWA_CRP, 1, false, true,  0,     "crp1231"},
+	{"NM00022", "THE IDOLM@STER",                SANWA_CRP, 1, true,  true,  0,     "crp1231"},
 	{"NM00036", "Zennou Training (Whole Brain)", SANWA_CRP, 1, true,  true,  0,     "crp1231"},
 	{"NM00027", "Super Dragon Ball Z",           EXCARD_IC, 2, false, true,  624,   "excard"},
 	{"NM00019", "Tekken 5 / 5.1",                EXCARD_IC, 2, false, true,  624,   "excard"},
@@ -428,11 +428,11 @@ public:
 		for (size_t i = 0; i < r.cards.size(); i++)
 		{
 			if (r.cards[i].dirty)
-		{
+			{
 				r.cards[i].dirty = false;
 				Save(slot, i);
+			}
 		}
-	}
 	}
 
 private:
@@ -904,17 +904,17 @@ bool ACCardReader::InsertCard(u32 slot, std::span<const std::string> paths)
 		std::vector<ACCardFile::Card> files;
 		for (const std::string& path : paths)
 		{
-		ACCardFile::Card file;
-		Error error;
-		if (!ACCardFile::Load(path, &file, &error))
-		{
-			Console.Error("CARDRW: cannot read card '%s': %s", path.c_str(), error.GetDescription().c_str());
-			return false;
-		}
-		if (file.data.size() != ACNamcoICCard::CARD_SIZE)
-		{
-			Console.Error("CARDRW: '%s' is not a %u-byte IC card", path.c_str(), ACNamcoICCard::CARD_SIZE);
-			return false;
+			ACCardFile::Card file;
+			Error error;
+			if (!ACCardFile::Load(path, &file, &error))
+			{
+				Console.Error("CARDRW: cannot read card '%s': %s", path.c_str(), error.GetDescription().c_str());
+				return false;
+			}
+			if (file.data.size() != ACNamcoICCard::CARD_SIZE)
+			{
+				Console.Error("CARDRW: '%s' is not a %u-byte IC card", path.c_str(), ACNamcoICCard::CARD_SIZE);
+				return false;
 			}
 			if (!cards.empty() && std::memcmp(cards[0].data.data(), file.data.data(), ACNamcoICCard::PAGE) == 0)
 			{
@@ -1032,9 +1032,9 @@ void ACCardReader::ReplacePreselectedCard(const std::string& path, const std::st
 	for (auto& reader : s_preselected)
 	{
 		for (std::string& pre : reader)
-	{
-		if (pre == path)
-			pre = new_path;
+		{
+			if (pre == path)
+				pre = new_path;
 		}
 		if (reader[0].empty())
 			std::swap(reader[0], reader[1]);
