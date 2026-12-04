@@ -239,7 +239,12 @@ TEST(SanwaCrp, NextCardSurvivesFinishedEject)
 
 TEST(SanwaCrp, GoldenTranscripts)
 {
+#ifdef CORE_TEST_DATA_DIR
+	const std::filesystem::path dir = std::filesystem::path(CORE_TEST_DATA_DIR) / "sanwa_crp";
+#else
 	const std::filesystem::path dir = std::filesystem::path(__FILE__).parent_path() / "sanwa_crp";
+#endif
+	ASSERT_TRUE(std::filesystem::is_directory(dir)) << "missing test data: " << dir.string();
 	int count = 0;
 	for (const auto& e : std::filesystem::directory_iterator(dir))
 	{

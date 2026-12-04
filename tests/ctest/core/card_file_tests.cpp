@@ -175,7 +175,11 @@ TEST(CardFile, Interop)
 	if (const char* out = std::getenv("CARD_FILE_SAMPLE"))
 		ASSERT_TRUE(ACCardFile::Save(out, SampleCard(), nullptr));
 
+#ifdef CORE_TEST_DATA_DIR
+	const std::string sample = Path::Combine(CORE_TEST_DATA_DIR, "card_file/hitouch.card.png");
+#else
 	const std::string sample = Path::Combine(Path::GetDirectory(__FILE__), "card_file/hitouch.card.png");
+#endif
 	const ACCardFile::Card want = SampleCard();
 	ACCardFile::Card got;
 	Error error;

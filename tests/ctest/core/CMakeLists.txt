@@ -17,6 +17,9 @@ target_link_libraries(core_test PUBLIC
 	common
 )
 
+# Test data lives next to the sources; __FILE__ is relative on Ninja builds, so pass the absolute path.
+target_compile_definitions(core_test PRIVATE CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
 if(DISABLE_ADVANCE_SIMD AND ARCH_X86)
 	if(WIN32)
 		set(compile_options_avx2 /arch:AVX2)
