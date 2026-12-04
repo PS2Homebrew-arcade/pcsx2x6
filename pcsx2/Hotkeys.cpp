@@ -161,6 +161,32 @@ static void HotkeySelectCard(u32 slot, int delta)
 		fmt::format(TRANSLATE_FS("Hotkeys", "Pre-selected card {} for card reader {}."), cards[index], slot + 1), Host::OSD_QUICK_DURATION);
 }
 
+// IC readers: the second card stacked on the pre-selected one (skill inheritance) cycles through this
+// game's other cards, then back to none.
+static void HotkeySelectSecondCard(u32 slot)
+{
+	const ACCardReader::Status st = ACCardReader::GetStatus();
+	if (!CardReaderIsNative(st))
+		return;
+	const ACCardReader::ReaderInfo* info = ACCardReader::GetReaderInfo(st.serial);
+	const std::vector<std::string> cards = ACCardReader::ListCards(st.card_dir);
+	const size_t first = PreselectedIndex(slot, st, cards);
+	if (!info || info->media != ACCardReader::Media::IC || first == cards.size())
+		return;
+	const std::string second = ACCardReader::GetPreselectedCard(slot, 1);
+	size_t i = 0;
+	while (i < cards.size() && Path::Combine(st.card_dir, cards[i]) != second)
+		i++;
+	i = (i == cards.size()) ? 0 : i + 1; // none -> first card of the folder; last -> none
+	if (i == first)
+		i++;
+	ACCardReader::SetPreselectedCard(slot, (i < cards.size()) ? Path::Combine(st.card_dir, cards[i]) : std::string(), 1);
+	Host::AddIconOSDMessage("CardReader", ICON_FA_ID_CARD,
+		(i < cards.size()) ? fmt::format(TRANSLATE_FS("Hotkeys", "Pre-selected {} as the second card for card reader {}."), cards[i], slot + 1) :
+		                     fmt::format(TRANSLATE_FS("Hotkeys", "No second card for card reader {}."), slot + 1),
+		Host::OSD_QUICK_DURATION);
+}
+
 static void HotkeyInsertCard(u32 slot)
 {
 	const ACCardReader::Status st = ACCardReader::GetStatus();
@@ -171,11 +197,17 @@ static void HotkeyInsertCard(u32 slot)
 		HotkeySelectCard(slot, 0); // pre-selects the first card, or reports empty folder
 	if (cards.empty())
 		return;
-	const std::string& name = cards[PreselectedIndex(slot, st, cards)];
-	const bool inserted = ACCardReader::InsertCard(slot, Path::Combine(st.card_dir, name));
+	// The pre-selected card, and the second card stacked on it if that one is also this game's.
+	std::vector<std::string> paths = ACCardReader::GetPreselectedCards(slot);
+	if (paths.size() > 1 && std::find(cards.begin(), cards.end(), Path::GetFileName(paths[1])) == cards.end())
+		paths.pop_back();
+	std::string names(Path::GetFileName(paths[0]));
+	if (paths.size() > 1)
+		names = fmt::format("{} + {}", names, Path::GetFileName(paths[1]));
+	const bool inserted = ACCardReader::InsertCard(slot, paths);
 	Host::AddIconOSDMessage("CardReader", ICON_FA_ID_CARD,
 		fmt::format(inserted ? TRANSLATE_FS("Hotkeys", "Inserted {} into card reader {}.") :
-			TRANSLATE_FS("Hotkeys", "Could not insert {} into card reader {}."), name, slot + 1),
+			TRANSLATE_FS("Hotkeys", "Could not insert {} into card reader {}."), names, slot + 1),
 		Host::OSD_QUICK_DURATION);
 }
 
@@ -419,6 +451,8 @@ DEFINE_HOTKEY_CARD("SelectPreviousCard", TRANSLATE_NOOP("Hotkeys", "Pre-select P
 DEFINE_HOTKEY_CARD("SelectPreviousCard2", TRANSLATE_NOOP("Hotkeys", "Pre-select Previous Card (Reader 2)"), HotkeySelectCard(1, -1))
 DEFINE_HOTKEY_CARD("SelectNextCard", TRANSLATE_NOOP("Hotkeys", "Pre-select Next Card (Reader 1)"), HotkeySelectCard(0, 1))
 DEFINE_HOTKEY_CARD("SelectNextCard2", TRANSLATE_NOOP("Hotkeys", "Pre-select Next Card (Reader 2)"), HotkeySelectCard(1, 1))
+DEFINE_HOTKEY_CARD("SelectNextSecondCard", TRANSLATE_NOOP("Hotkeys", "Pre-select Next Second Card (Reader 1)"), HotkeySelectSecondCard(0))
+DEFINE_HOTKEY_CARD("SelectNextSecondCard2", TRANSLATE_NOOP("Hotkeys", "Pre-select Next Second Card (Reader 2)"), HotkeySelectSecondCard(1))
 DEFINE_HOTKEY_CARD("InsertSelectedCard", TRANSLATE_NOOP("Hotkeys", "Insert Pre-selected Card (Reader 1)"), HotkeyInsertCard(0))
 DEFINE_HOTKEY_CARD("InsertSelectedCard2", TRANSLATE_NOOP("Hotkeys", "Insert Pre-selected Card (Reader 2)"), HotkeyInsertCard(1))
 DEFINE_HOTKEY_CARD("EjectCard", TRANSLATE_NOOP("Hotkeys", "Remove Card (Reader 1)"), HotkeyEjectCard(0))

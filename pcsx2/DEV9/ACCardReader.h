@@ -97,14 +97,19 @@ namespace ACCardReader
 	// Rebuilds the reader when its settings changed while the game runs. CPU thread.
 	void CheckForConfigChanges(const Pcsx2Config& old_config);
 
-	// Native readers only. CPU thread (use Host::RunOnCPUThread from the UI).
-	bool InsertCard(u32 slot, const std::string& path);
+	// Native readers only. CPU thread (use Host::RunOnCPUThread from the UI). 
+	// An IC reader takes one card or two different ones, and they must be inserted together; eject takes them all.
+	// A Sanwa reader can only take one card at a time.
+	bool InsertCard(u32 slot, std::span<const std::string> paths);
 	bool EjectCard(u32 slot);
 
-	// Each reader's pre-selected card (full path): picked in the UI or cycled with hotkeys, it is
-	// what that reader's insert commands put on it. Kept across game restarts. Any thread.
-	void SetPreselectedCard(u32 slot, std::string path);
-	std::string GetPreselectedCard(u32 slot);
+	// Each reader's pre-selected cards full path. 
+	// Picked in the UI or cycled with hotkeys, they are what that reader's insert commands put on it.
+	// Index 0 is the card, index 1 is an optional second card (IC readers).
+	static constexpr u32 MAX_STACKED = 2;
+	void SetPreselectedCard(u32 slot, std::string path, u32 index = 0);
+	std::string GetPreselectedCard(u32 slot, u32 index = 0);
+	std::vector<std::string> GetPreselectedCards(u32 slot); // the non-empty ones, card first
 	// A card was renamed or converted (new_path) or deleted (empty): the readers follow it.
 	void ReplacePreselectedCard(const std::string& path, const std::string& new_path);
 
@@ -117,6 +122,7 @@ namespace ACCardReader
 		std::string pipe_path; // external
 		std::string card_dir; // native
 		std::string cards[MAX_SLOTS]; // file inserted per slot (native), empty = no card
+		std::string stacked[MAX_SLOTS]; // IC: the stacked card on the same reader (file name), empty = none
 		std::time_t last_read[MAX_SLOTS] = {}; // native: when the game last read / wrote that card, 0 = not yet
 		std::time_t last_write[MAX_SLOTS] = {};
 		bool can_insert[MAX_SLOTS] = {true, true}; // native IC: false while the reader's card lock forbids it

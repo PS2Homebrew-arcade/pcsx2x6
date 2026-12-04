@@ -72,12 +72,33 @@ namespace ACNamcoICCard
 		return img;
 	}
 
+	// Up to two cards can sit on one reader at once (SDBZ's skill inheritance asks for two cards in the
+	// same slot; Tekken 5 pairs two cards the same way). How the reader tells them apart is fixed by
+	// the job tables both games share (SDBZ DBALOAD 0x3dfbb0.., Tekken 5 TE51 0x8ca2e8..):
+	//  - REQUEST mode 1 opens every job, and the job before it ends with HALT, so mode 1 must reach
+	//    halted cards too: it wakes them. The second card's read is the only REQUEST with mode 0 and
+	//    runs right after the first card was HALTed, so mode 0 must leave halted cards out. A status
+	//    other than 0 fails the job (step_request_recv 0x14fac0): it means no card answered.
+	//  - ANTICOLLISION `pp pp` + 8-byte UID: pp 0 = any awake card (status 1 when more than one
+	//    answers: the drivers count status+1 cards); pp 0x20 = the card with that UID (the write jobs
+	//    pass the target card's own UID; its reply UID is what they SELECT and write to).
+	//  - SELECT returns the card's handle; HALT, READ/WRITE_PAGES address the card by it.
+	// Cards answer in the order they were put on the reader; the games don't depend on the order.
+	struct Card
+	{
+		std::vector<u8> data; // CARD_SIZE bytes, UID in page 0
+		bool halted = false;
+		bool dirty = false; // the game wrote the card; the owner saves it and clears this
+	};
+
 	struct Reader
 	{
-		std::vector<u8> card; // CARD_SIZE bytes while a card is on the reader, else empty
+		static constexpr u32 MAX_CARDS = 2;
+		std::vector<Card> cards; // on the reader, in the order they were put on it
 		std::vector<u8> rx;
-		bool selected = false;
-		bool dirty = false; // the game wrote the card; the owner saves it and clears this
+		int selected = -1; // index into cards
+
+		static u16 Handle(size_t i) { return static_cast<u16>(HANDLE + i); }
 
 		static void Reply(std::deque<u8>& out, u8 cmd, u16 st, const u8* data = nullptr, size_t len = 0)
 		{
@@ -96,13 +117,22 @@ namespace ACNamcoICCard
 			out.insert(out.end(), std::begin(e), std::end(e));
 		}
 
-		bool Pages(const u8* p, u32 n, u32& start, u32& count) const
+		// The selected card, if the packet's handle (first two payload bytes) is its handle.
+		Card* Addressed(const u8* p, u32 n)
 		{
-			if (card.empty() || !selected || n < 6 || ((p[0] << 8) | p[1]) != HANDLE)
-				return false;
+			if (selected < 0 || n < 2 || ((p[0] << 8) | p[1]) != Handle(selected))
+				return nullptr;
+			return &cards[selected];
+		}
+
+		Card* Pages(const u8* p, u32 n, u32& start, u32& count)
+		{
+			Card* c = (n >= 6) ? Addressed(p, n) : nullptr;
+			if (!c)
+				return nullptr;
 			start = (p[2] << 8) | p[3];
 			count = (p[4] << 8) | p[5];
-			return count > 0 && start + count <= PAGES;
+			return (count > 0 && start + count <= PAGES) ? c : nullptr;
 		}
 
 		void Command(std::deque<u8>& out, u8 cmd, const u8* p, u32 n)
@@ -115,61 +145,94 @@ namespace ACNamcoICCard
 				case 0x16: // RW_RESET
 					return Reply(out, cmd, 0);
 				case 0x15: // RF_OFF
-				case 0x27: // HALT
-					selected = false;
+					selected = -1;
 					return Reply(out, cmd, 0);
-				case 0x20: // REQUEST
-					return Reply(out, cmd, card.empty() ? 1 : 0);
-				case 0x21: // ANTICOLLISION -> UID (status 1 would mean "another card too")
-					if (card.empty())
-						return Error(out);
-					return Reply(out, cmd, 0, card.data(), PAGE);
-				case 0x22: // SELECT
+				case 0x27: // HALT: the game ignores the status (step_recv_status_only 0x14f430)
+					if (Card* c = Addressed(p, n))
+						c->halted = true;
+					selected = -1;
+					return Reply(out, cmd, 0);
+				case 0x20: // REQUEST mode
 				{
-					if (card.empty() || n < 8 || std::memcmp(p, card.data(), 8) != 0)
+					const bool wake = n >= 2 && ((p[0] << 8) | p[1]) == 1;
+					bool any = false;
+					for (Card& c : cards)
+					{
+						c.halted &= !wake;
+						any |= !c.halted;
+					}
+					return Reply(out, cmd, any ? 0 : 1);
+				}
+				case 0x21: // ANTICOLLISION pp + UID mask -> UID of an answering card
+				{
+					if (n < 10)
 						return Error(out);
-					selected = true;
-					const u8 data[8] = {HANDLE >> 8, HANDLE & 0xff};
-					return Reply(out, cmd, 0, data, sizeof(data));
+					const bool masked = ((p[0] << 8) | p[1]) != 0;
+					const Card* first = nullptr;
+					u16 answering = 0;
+					for (const Card& c : cards)
+					{
+						if (!c.halted && (!masked || std::memcmp(c.data.data(), p + 2, 8) == 0))
+						{
+							first = first ? first : &c;
+							answering++;
+						}
+					}
+					if (!first)
+						return Error(out);
+					return Reply(out, cmd, answering > 1 ? 1 : 0, first->data.data(), PAGE);
+				}
+				case 0x22: // SELECT UID -> handle
+				{
+					for (size_t i = 0; n >= 8 && i < cards.size(); i++)
+					{
+						if (!cards[i].halted && std::memcmp(p, cards[i].data.data(), 8) == 0)
+						{
+							selected = static_cast<int>(i);
+							const u8 data[8] = {static_cast<u8>(Handle(i) >> 8), static_cast<u8>(Handle(i))};
+							return Reply(out, cmd, 0, data, sizeof(data));
+						}
+					}
+					return Error(out);
 				}
 				case 0x34: // READ_PAGES
 				{
 					u32 start, count;
-					if (!Pages(p, n, start, count))
+					const Card* c = Pages(p, n, start, count);
+					if (!c)
 						return Error(out);
-					return Reply(out, cmd, 0, &card[start * PAGE], count * PAGE);
+					return Reply(out, cmd, 0, &c->data[start * PAGE], count * PAGE);
 				}
 				case 0x35: // WRITE_PAGES
 				{
 					u32 start, count;
-					if (!Pages(p, n, start, count) || n < 6 + count * PAGE)
+					Card* c = Pages(p, n, start, count);
+					if (!c || n < 6 + count * PAGE)
 						return Error(out);
 					if (start < FIRST_WRITABLE_PAGE)
 						return Reply(out, cmd, 2); // factory pages stay as issued
-					std::memcpy(&card[start * PAGE], p + 6, count * PAGE);
-					dirty = true;
+					std::memcpy(&c->data[start * PAGE], p + 6, count * PAGE);
+					c->dirty = true;
 					return Reply(out, cmd, 0);
 				}
 				case 0x24: // READ one page (Tekken 5): handle, u16 page, 4 pad
 				{
-					if (card.empty() || !selected || n < 4 || ((p[0] << 8) | p[1]) != HANDLE)
-						return Error(out);
-					const u32 page = (p[2] << 8) | p[3];
+					const Card* c = (n >= 4) ? Addressed(p, n) : nullptr;
+					const u32 page = c ? (p[2] << 8) | p[3] : PAGES;
 					if (page >= PAGES)
 						return Error(out);
-					return Reply(out, cmd, 0, &card[page * PAGE], PAGE);
+					return Reply(out, cmd, 0, &c->data[page * PAGE], PAGE);
 				}
 				case 0x25: // WRITE one page (Tekken 5): handle, u32 page, 8 data bytes, 2 pad
 				{
-					if (card.empty() || !selected || n < 14 || ((p[0] << 8) | p[1]) != HANDLE)
-						return Error(out);
-					const u32 page = (p[2] << 24) | (p[3] << 16) | (p[4] << 8) | p[5];
+					Card* c = (n >= 14) ? Addressed(p, n) : nullptr;
+					const u32 page = c ? (p[2] << 24) | (p[3] << 16) | (p[4] << 8) | p[5] : PAGES;
 					if (page >= PAGES)
 						return Error(out);
 					if (page < FIRST_WRITABLE_PAGE)
 						return Reply(out, cmd, 2);
-					std::memcpy(&card[page * PAGE], p + 6, PAGE);
-					dirty = true;
+					std::memcpy(&c->data[page * PAGE], p + 6, PAGE);
+					c->dirty = true;
 					return Reply(out, cmd, 0);
 				}
 				default: // AUTH, READ, DECREMENT, ...: in the table, never sent by the games

@@ -71,7 +71,15 @@ static void SetStatusCard(u32 slot, std::string name)
 {
 	std::unique_lock lock(s_status_mutex);
 	s_status.cards[slot] = std::move(name);
+	s_status.stacked[slot].clear();
 	s_status.last_read[slot] = s_status.last_write[slot] = 0;
+}
+
+static void SetStatusCard(u32 slot, const std::vector<std::string>& paths)
+{
+	SetStatusCard(slot, paths.empty() ? std::string() : std::string(Path::GetFileName(paths[0])));
+	std::unique_lock lock(s_status_mutex);
+	s_status.stacked[slot] = paths.size() > 1 ? std::string(Path::GetFileName(paths[1])) : std::string();
 }
 
 // Update card reader status in the UI.
@@ -330,7 +338,8 @@ static std::vector<std::string> CardFiles(const std::string& path)
 static bool CardInUse(std::string_view name)
 {
 	const ACCardReader::Status st = ACCardReader::GetStatus();
-	return std::find(std::begin(st.cards), std::end(st.cards), name) != std::end(st.cards);
+	return std::find(std::begin(st.cards), std::end(st.cards), name) != std::end(st.cards) ||
+	       std::find(std::begin(st.stacked), std::end(st.stacked), name) != std::end(st.stacked);
 }
 
 bool ACCardReader::RenameCard(const std::string& dir, std::string_view name, std::string_view new_name, Error* error)
@@ -389,21 +398,21 @@ bool ACCardReader::DeleteCard(const std::string& dir, std::string_view name, Err
 
 static std::atomic<u16> s_port_out{0}; // EXCARD reader latch: bit7 routes the UART to reader 2 (read by the UI too)
 static std::atomic<u8> s_presence{0}; // bit0 card on reader 1, bit1 card on reader 2
+static std::atomic<u8> s_ic_cards[2] = {}; // native IC: cards on each reader
+static std::atomic<bool> s_sanwa_held{false}; // the Sanwa mech holds a card: only the game can eject it (read by the UI too)
 
-// The card lock (a cam on the reader): latch bit 1 / bit 3 for reader 1 / 2, as SDBZ's driver drives it
-// (card_driver.c 0x150478; cardrw_init sets it). The driver clears it once a card is on the reader and
-// the game is taking cards (its detection lock, op 0x17, is off), and sets it again when the game lets
-// go of the card (op 0x0c). While clear the card is held: it cannot come out. An empty reader always
-// takes a card; while the game keeps detection locked it just leaves the card alone.
+// The card lock: latch bit 1 / bit 3 for reader 1 / 2, as SDBZ's driver drives it (card_driver.c
+// 0x150478; cardrw_init sets it). 
 static bool IcHeld(u32 slot) { return !(s_port_out.load(std::memory_order_relaxed) & (2u << (slot * 2))); }
-static bool IcCanInsert(u32 slot) { return !(s_presence & (1u << slot)); }
-static bool IcCanEject(u32 slot) { return (s_presence & (1u << slot)) && !IcHeld(slot); }
+static bool IcCanInsert(u32 slot) { return !s_ic_cards[slot]; }
+static bool IcCanEject(u32 slot) { return s_ic_cards[slot] && !IcHeld(slot); }
 
 class ExcardNativeDevice final : public CardUartDevice
 {
 public:
 	std::array<ACNamcoICCard::Reader, 2> readers;
-	std::array<std::string, 2> paths;
+	std::array<std::vector<std::string>, 2> paths; // per card on the reader, same order as readers[].cards
+	std::array<std::vector<ACCardFile::Card>, 2> files; // the inserted cards' art
 
 	void TxByte(u8 value) override
 	{
@@ -413,25 +422,26 @@ public:
 		if (cmd == -2)
 			CARD_LOG("IC: reader %u dropped a packet with a bad BCC", slot + 1);
 		else if (cmd >= 0)
-			CARD_LOG("IC: reader %u command %02X, card %s", slot + 1, cmd, r.card.empty() ? "absent" : "present");
-		if (cmd == 0x34 && !r.card.empty()) // READ_PAGES
+			CARD_LOG("IC: reader %u command %02X, %zu card(s), selected %d", slot + 1, cmd, r.cards.size(), r.selected);
+		if (cmd == 0x34 && r.selected >= 0) // READ_PAGES
 			StampStatus(slot, false);
-		if (r.dirty)
+		for (size_t i = 0; i < r.cards.size(); i++)
 		{
-			r.dirty = false;
-			Save(slot);
+			if (r.cards[i].dirty)
+		{
+				r.cards[i].dirty = false;
+				Save(slot, i);
 		}
 	}
-
-	std::array<ACCardFile::Card, 2> files; // the inserted cards' art
+	}
 
 private:
 	// Written in the card format; an older .bin card is converted (and backed up) on its first write.
-	void Save(u32 slot)
+	void Save(u32 slot, size_t i)
 	{
-		const std::string old = paths[slot];
+		const std::string old = paths[slot][i];
 		const std::string path = ACCardFile::SavePath(old);
-		files[slot].data = readers[slot].card;
+		files[slot][i].data = readers[slot].cards[i].data;
 		const bool convert = old != path;
 		if (convert)
 		{
@@ -441,7 +451,7 @@ private:
 				BackupCardFile(f, stamp);
 		}
 		Error error;
-		if (!ACCardFile::Save(path, files[slot], &error))
+		if (!ACCardFile::Save(path, files[slot][i], &error))
 		{
 			Console.Error("CARDRW: failed to write card '%s': %s", path.c_str(), error.GetDescription().c_str());
 			return;
@@ -450,8 +460,8 @@ private:
 			return StampStatus(slot, true);
 		for (const std::string& f : ACCardFile::LegacyFiles(old))
 			FileSystem::DeleteFilePath(f.c_str());
-		paths[slot] = path;
-		SetStatusCard(slot, std::string(Path::GetFileName(path)));
+		paths[slot][i] = path;
+		SetStatusCard(slot, paths[slot]);
 		ACCardReader::ReplacePreselectedCard(old, path);
 		Console.WriteLn("CARDRW: converted %s to %s", Path::GetFileName(old).data(), Path::GetFileName(path).data());
 		StampStatus(slot, true);
@@ -801,7 +811,9 @@ private:
 	void QueuePrintLine(std::span<const u8> d) override { m_printer.QueuePrintLine(d); }
 	void RegisterFont(std::span<const u8> d) override { m_printer.RegisterFont(d); }
 	void Erase(u8 begin, u8 end) override { m_printer.Erase(begin, end); }
-	void CardTaken() override { SetStatusCard(0, {}); }
+	void CardTaken() override { SetStatusCard(0, std::string()); }
+
+	void Poll() override { s_sanwa_held = m_core.HasCardInMech(); }
 
 	ACSanwaCrp::Core m_core;
 	SanwaPrinter m_printer;
@@ -821,6 +833,8 @@ std::unique_ptr<ACUARTDevice> ACCardReader::CreateDevice(const std::string& seri
 	s_sanwa = nullptr;
 	s_port_out = 0;
 	s_presence = 0;
+	s_ic_cards[0] = s_ic_cards[1] = 0;
+	s_sanwa_held = false;
 	{
 		std::unique_lock lock(s_status_mutex);
 		s_status = {};
@@ -868,9 +882,11 @@ void ACCardReader::CheckForConfigChanges(const Pcsx2Config& old_config)
 		ACUART::SetupGameHandler(serial); // replugs the reader; the game sees it reset
 }
 
-bool ACCardReader::InsertCard(u32 slot, const std::string& path)
+bool ACCardReader::InsertCard(u32 slot, std::span<const std::string> paths)
 {
-	const std::string name(Path::GetFileName(path));
+	if (paths.empty())
+		return false;
+	std::string names(Path::GetFileName(paths[0]));
 	if (s_ic && slot < 2)
 	{
 		if (!IcCanInsert(slot))
@@ -878,6 +894,16 @@ bool ACCardReader::InsertCard(u32 slot, const std::string& path)
 			Console.Error("CARDRW: reader %u already holds a card", slot + 1);
 			return false;
 		}
+		if (paths.size() > ACNamcoICCard::Reader::MAX_CARDS || (paths.size() == 2 && paths[0] == paths[1]))
+		{
+			Console.Error("CARDRW: reader %u takes one card, or two different cards", slot + 1);
+			return false;
+		}
+		// Loaded first, put on together
+		std::vector<ACNamcoICCard::Card> cards;
+		std::vector<ACCardFile::Card> files;
+		for (const std::string& path : paths)
+		{
 		ACCardFile::Card file;
 		Error error;
 		if (!ACCardFile::Load(path, &file, &error))
@@ -889,16 +915,28 @@ bool ACCardReader::InsertCard(u32 slot, const std::string& path)
 		{
 			Console.Error("CARDRW: '%s' is not a %u-byte IC card", path.c_str(), ACNamcoICCard::CARD_SIZE);
 			return false;
+			}
+			if (!cards.empty() && std::memcmp(cards[0].data.data(), file.data.data(), ACNamcoICCard::PAGE) == 0)
+			{
+				Console.Error("CARDRW: '%s' has the same card ID as '%s': a reader can't tell them apart",
+					path.c_str(), paths[0].c_str());
+				return false;
+			}
+			cards.push_back({file.data});
+			files.push_back(std::move(file));
 		}
 		ACNamcoICCard::Reader& r = s_ic->readers[slot];
-		r.card = std::move(file.data);
-		s_ic->files[slot] = std::move(file);
-		r.selected = false;
-		r.dirty = false;
-		s_ic->paths[slot] = path;
+		r.cards = std::move(cards);
+		r.selected = -1;
+		s_ic->files[slot] = std::move(files);
+		s_ic->paths[slot].assign(paths.begin(), paths.end());
+		s_ic_cards[slot] = static_cast<u8>(paths.size());
 		s_presence |= 1u << slot;
+		SetStatusCard(slot, s_ic->paths[slot]);
+		if (paths.size() > 1)
+			names += fmt::format(" and {}", Path::GetFileName(paths[1]));
 	}
-	else if (s_sanwa && slot == 0)
+	else if (s_sanwa && slot == 0 && paths.size() == 1)
 	{
 		// The player hands the card to the slot; the mech takes it on its next poll.
 		if (s_sanwa->Core().HasCardInMech())
@@ -906,13 +944,13 @@ bool ACCardReader::InsertCard(u32 slot, const std::string& path)
 			Console.Error("CARDRW: the reader still holds a card");
 			return false;
 		}
-		s_sanwa->card = path;
+		s_sanwa->card = paths[0];
 		s_sanwa->Core().SetInserted(true);
+		SetStatusCard(slot, names);
 	}
 	else
 		return false;
-	Console.WriteLn(Color_StrongGreen, "CARDRW: inserted %s into reader %u", name.c_str(), slot + 1);
-	SetStatusCard(slot, name);
+	Console.WriteLn(Color_StrongGreen, "CARDRW: inserted %s into reader %u", names.c_str(), slot + 1);
 	return true;
 }
 
@@ -925,8 +963,11 @@ bool ACCardReader::EjectCard(u32 slot)
 			Console.Error("CARDRW: reader %u is locked: the game is using the card", slot + 1);
 			return false;
 		}
-		s_ic->readers[slot].card.clear();
-		s_ic->readers[slot].selected = false;
+		s_ic->readers[slot].cards.clear();
+		s_ic->readers[slot].selected = -1;
+		s_ic->paths[slot].clear();
+		s_ic->files[slot].clear();
+		s_ic_cards[slot] = 0;
 		s_presence &= ~(1u << slot);
 	}
 	else if (s_sanwa && slot == 0)
@@ -938,7 +979,7 @@ bool ACCardReader::EjectCard(u32 slot)
 	}
 	else
 		return false;
-	SetStatusCard(slot, {});
+	SetStatusCard(slot, std::string());
 	return true;
 }
 
@@ -951,30 +992,52 @@ ACCardReader::Status ACCardReader::GetStatus()
 		st.can_insert[slot] = IcCanInsert(slot);
 		st.can_eject[slot] = IcCanEject(slot);
 	}
+	if (s_sanwa)
+		st.can_insert[0] = st.can_eject[0] = !s_sanwa_held;
 	return st;
 }
 
-static std::string s_preselected[ACCardReader::MAX_SLOTS]; // under s_status_mutex
+static std::string s_preselected[ACCardReader::MAX_SLOTS][ACCardReader::MAX_STACKED]; // under s_status_mutex
 
-void ACCardReader::SetPreselectedCard(u32 slot, std::string path)
+void ACCardReader::SetPreselectedCard(u32 slot, std::string path, u32 index)
 {
 	std::unique_lock lock(s_status_mutex);
-	s_preselected[slot] = std::move(path);
+	std::string (&pre)[MAX_STACKED] = s_preselected[slot];
+	pre[index] = std::move(path);
+	if (!pre[1].empty() && (pre[1] == pre[0] || pre[0].empty()))
+		pre[1].clear(); // the second card stacks on a different first one
 }
 
-std::string ACCardReader::GetPreselectedCard(u32 slot)
+std::string ACCardReader::GetPreselectedCard(u32 slot, u32 index)
 {
 	std::unique_lock lock(s_status_mutex);
-	return s_preselected[slot];
+	return s_preselected[slot][index];
+}
+
+std::vector<std::string> ACCardReader::GetPreselectedCards(u32 slot)
+{
+	std::unique_lock lock(s_status_mutex);
+	std::vector<std::string> cards;
+	for (const std::string& pre : s_preselected[slot])
+	{
+		if (!pre.empty())
+			cards.push_back(pre);
+	}
+	return cards;
 }
 
 void ACCardReader::ReplacePreselectedCard(const std::string& path, const std::string& new_path)
 {
 	std::unique_lock lock(s_status_mutex);
-	for (std::string& pre : s_preselected)
+	for (auto& reader : s_preselected)
+	{
+		for (std::string& pre : reader)
 	{
 		if (pre == path)
 			pre = new_path;
+		}
+		if (reader[0].empty())
+			std::swap(reader[0], reader[1]);
 	}
 }
 
@@ -1012,12 +1075,17 @@ void ACCardReader::PortWrite16(u32 addr, u16 value)
 {
 	if ((addr & 0xe) != 0)
 		return;
-	if ((value ^ s_port_out) & 0x80)
+	const u16 old = s_port_out.exchange(value);
+	if ((value ^ old) & 0x80)
 		CARD_LOG("UART -> reader %d", (value & 0x80) ? 2 : 1);
 	for (u32 slot = 0; slot < 2; slot++)
 	{
-		if ((value ^ s_port_out) & (2u << (slot * 2)))
-			CARD_LOG("reader %u card lock %s", slot + 1, (value & (2u << (slot * 2))) ? "released" : "holding the card");
+		const u16 bit = 2u << (slot * 2);
+		if (!((value ^ old) & bit))
+			continue;
+		CARD_LOG("reader %u card lock %s", slot + 1, (value & bit) ? "released" : "holding the card");
+		// Releasing pushes the cards out. The game then waits for the slot to read empty.
+		if ((value & bit) && s_ic && s_ic_cards[slot] && EjectCard(slot))
+			Console.WriteLn(Color_StrongGreen, "CARDRW: reader %u ejected its card", slot + 1);
 	}
-	s_port_out = value;
 }

@@ -131,6 +131,8 @@ CardReaderSettingsWidget::CardReaderSettingsWidget(SettingsWindow* settings_dial
 		connect(m_insert[slot], &QToolButton::clicked, this, [this, slot]() { insertPreselected(slot); });
 		connect(m_eject[slot], &QToolButton::clicked, this, [this, slot]() { eject(slot); });
 		connect(m_select[slot], &QPushButton::clicked, this, [this, slot]() { selectForReader(slot); });
+		m_slot_card[slot]->setContextMenuPolicy(Qt::CustomContextMenu);
+		connect(m_slot_card[slot], &QListWidget::customContextMenuRequested, this, [this, slot](const QPoint& pos) { slotMenu(slot, pos); });
 	}
 
 	//////////////////////////////////////////////////////////////////////////
@@ -241,7 +243,7 @@ void CardReaderSettingsWidget::updateReaderInfo()
 	for (QListWidget* box : m_slot_card)
 	{
 		const int row = printedCards() ? std::max(box->iconSize().height(), box->fontMetrics().height()) + 4 : box->fontMetrics().height() + 4;
-		box->setFixedHeight(row + 2 * box->frameWidth() + 4);
+		box->setFixedHeight((stackable() ? 2 : 1) * row + 2 * box->frameWidth() + 4);
 	}
 	updateStatus();
 }
@@ -315,11 +317,22 @@ void CardReaderSettingsWidget::updateStatus()
 	const std::string name = selectedCardName().toStdString();
 	for (u32 slot = 0; slot < 2; slot++)
 	{
-		const std::string pre = ACCardReader::GetPreselectedCard(slot);
-		const bool here = !pre.empty() && Path::GetDirectory(pre) == dir; // another game's card is not offered
-		const QString inserted = running ? QString::fromStdString(st.cards[slot]) : QString();
-		// Two short lines: what is on the reader, then what the game did with it (the name is in the tooltip).
-		QString label = inserted.isEmpty() ? tr("Reader %1: Empty").arg(slot + 1) : tr("Reader %1: Card is Inserted").arg(slot + 1);
+		std::vector<std::string> pre;
+		for (u32 i = 0; i < (stackable() ? ACCardReader::MAX_STACKED : 1); i++)
+		{
+			const std::string path = ACCardReader::GetPreselectedCard(slot, i);
+			if (!path.empty() && Path::GetDirectory(path) == dir && (i == 0 || !pre.empty()))
+				pre.push_back(path);
+		}
+		const bool here = !pre.empty();
+		QString inserted = running ? QString::fromStdString(st.cards[slot]) : QString();
+		const bool two = running && !st.stacked[slot].empty();
+		if (two)
+			inserted += QLatin1Char('\n') + QString::fromStdString(st.stacked[slot]);
+		// Two short lines: what is on the reader, then what the game did with it (the names are in the tooltip).
+		QString label = inserted.isEmpty() ? tr("Reader %1: Empty").arg(slot + 1) :
+		                two                ? tr("Reader %1: 2 Cards are Inserted").arg(slot + 1) :
+		                                     tr("Reader %1: Card is Inserted").arg(slot + 1);
 		if (!inserted.isEmpty())
 		{
 			if (!st.can_eject[slot])
@@ -333,19 +346,21 @@ void CardReaderSettingsWidget::updateStatus()
 		m_slot_label[slot]->setToolTip(inserted.isEmpty()  ? QString() :
 									   !st.can_eject[slot] ? tr("%1\nLocked: the game is using the card.").arg(inserted) :
 															 inserted);
-		const QString shown = here ? QString::fromStdString(pre) + QFileInfo(QString::fromStdString(pre)).lastModified().toString() : QString();
+		QString shown;
+		for (const std::string& path : pre)
+			shown += QString::fromStdString(path) + QFileInfo(QString::fromStdString(path)).lastModified().toString();
 		if (shown != m_slot_shown[slot])
 		{
 			m_slot_shown[slot] = shown;
 			m_slot_card[slot]->clear();
-			if (here)
+			for (const std::string& path : pre)
 			{
-				QListWidgetItem* item = new QListWidgetItem(QString::fromUtf8(Path::GetFileName(pre)), m_slot_card[slot]);
+				QListWidgetItem* item = new QListWidgetItem(QString::fromUtf8(Path::GetFileName(path)), m_slot_card[slot]);
 				item->setToolTip(item->text());
-				if (!FileSystem::FileExists(pre.c_str()))
+				if (!FileSystem::FileExists(path.c_str()))
 					item->setText(tr("%1 [Missing]").arg(item->text()));
 				else if (printedCards())
-					item->setIcon(QPixmap::fromImage(renderCard(cardFace(pre)).scaled(m_slot_card[slot]->iconSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+					item->setIcon(QPixmap::fromImage(renderCard(cardFace(path)).scaled(m_slot_card[slot]->iconSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
 			}
 		}
 		m_insert[slot]->setEnabled(native && here && st.can_insert[slot]);
@@ -353,7 +368,8 @@ void CardReaderSettingsWidget::updateStatus()
 		m_select[slot]->setEnabled(!name.empty());
 	}
 	// A card on a reader stays put until it comes out.
-	const bool in_reader = running && std::find(std::begin(st.cards), std::end(st.cards), name) != std::end(st.cards);
+	const bool in_reader = running && (std::find(std::begin(st.cards), std::end(st.cards), name) != std::end(st.cards) ||
+	                                   std::find(std::begin(st.stacked), std::end(st.stacked), name) != std::end(st.stacked));
 	m_reader.rename->setEnabled(!name.empty() && !in_reader);
 	m_reader.remove->setEnabled(!name.empty() && !in_reader);
 }
@@ -411,6 +427,12 @@ void CardReaderSettingsWidget::cardMenu(const QPoint& pos)
 	{
 		for (u32 slot = 0; info && slot < info->readers; slot++)
 			connect(menu.addAction(m_select[slot]->text()), &QAction::triggered, this, [this, slot]() { selectForReader(slot); });
+		for (u32 slot = 0; stackable() && slot < info->readers; slot++)
+		{
+			QAction* second = menu.addAction(tr("Select as Second Card in Reader %1").arg(slot + 1));
+			second->setEnabled(m_slot_card[slot]->count() > 0);
+			connect(second, &QAction::triggered, this, [this, slot]() { selectForReader(slot, 1); });
+		}
 		menu.addSeparator();
 		menu.addAction(tr("Rename"), this, &CardReaderSettingsWidget::renameSelected)->setEnabled(m_reader.rename->isEnabled());
 		menu.addAction(tr("Delete"), this, &CardReaderSettingsWidget::deleteSelected)->setEnabled(m_reader.remove->isEnabled());
@@ -442,24 +464,39 @@ void CardReaderSettingsWidget::onNewCard()
 		m_reader.cards->setCurrentItem(found.first());
 }
 
-// The selected card becomes the reader's pre-selected card: what its Insert button and hotkey put on it.
-void CardReaderSettingsWidget::selectForReader(u32 slot)
+// The selected card becomes the reader's pre-selected card (index 0), or the second card stacked on it
+// (index 1): what its Insert button and hotkey put on it.
+void CardReaderSettingsWidget::selectForReader(u32 slot, u32 index)
 {
 	const QString name = selectedCardName();
 	if (name.isEmpty())
 		return;
-	ACCardReader::SetPreselectedCard(slot, Path::Combine(cardDirectory(), name.toStdString()));
+	ACCardReader::SetPreselectedCard(slot, Path::Combine(cardDirectory(), name.toStdString()), index);
 	updateStatus();
+}
+
+void CardReaderSettingsWidget::slotMenu(u32 slot, const QPoint& pos)
+{
+	if (!stackable() || m_slot_card[slot]->count() < 2)
+		return;
+	QMenu menu(this);
+	connect(menu.addAction(tr("Clear Second Card")), &QAction::triggered, this, [this, slot]() {
+		ACCardReader::SetPreselectedCard(slot, {}, 1);
+		updateStatus();
+	});
+	menu.exec(m_slot_card[slot]->viewport()->mapToGlobal(pos));
 }
 
 void CardReaderSettingsWidget::insertPreselected(u32 slot)
 {
-	const std::string path = ACCardReader::GetPreselectedCard(slot);
-	if (path.empty())
+	std::vector<std::string> paths = ACCardReader::GetPreselectedCards(slot);
+	if (paths.empty() || Path::GetDirectory(paths[0]) != cardDirectory())
 		return;
-	Host::RunOnCPUThread([slot, path]() {
-		if (!ACCardReader::InsertCard(slot, path))
-			Host::ReportErrorAsync("Card Reader", fmt::format("Could not insert {} (see the log).", Path::GetFileName(path)));
+	if (paths.size() > 1 && (!stackable() || Path::GetDirectory(paths[1]) != cardDirectory()))
+		paths.pop_back();
+	Host::RunOnCPUThread([slot, paths]() {
+		if (!ACCardReader::InsertCard(slot, paths))
+			Host::ReportErrorAsync("Card Reader", fmt::format("Could not insert {} (see the log).", Path::GetFileName(paths[0])));
 	});
 }
 
@@ -472,6 +509,12 @@ bool CardReaderSettingsWidget::printedCards() const
 {
 	const ACCardReader::ReaderInfo* info = ACCardReader::GetReaderInfo(selectedSerial());
 	return info && info->media == ACCardReader::Media::Magnetic;
+}
+
+bool CardReaderSettingsWidget::stackable() const
+{
+	const ACCardReader::ReaderInfo* info = ACCardReader::GetReaderInfo(selectedSerial());
+	return info && info->media == ACCardReader::Media::IC;
 }
 
 // The card's front as a card: rounded corners and an edge around the face.

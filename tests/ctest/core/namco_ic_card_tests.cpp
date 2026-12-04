@@ -46,7 +46,7 @@ TEST(NamcoICCard, InitWithoutCard)
 TEST(NamcoICCard, ReadAndWriteJob)
 {
 	Reader r;
-	r.card = NewBlank(UID, 12345678);
+	r.cards = {{NewBlank(UID, 12345678)}};
 
 	EXPECT_EQ(Status(Send(r, 0x20, std::vector<u8>(8))), 0);
 	const std::vector<u8> anticoll = Send(r, 0x21, std::vector<u8>(16));
@@ -73,11 +73,11 @@ TEST(NamcoICCard, ReadAndWriteJob)
 	std::vector<u8> wr = {h0, h1, 0, 7, 0, 1};
 	wr.insert(wr.end(), {1, 2, 3, 4, 5, 6, 7, 8, 0, 0});
 	EXPECT_EQ(Status(Send(r, 0x35, wr)), 0);
-	EXPECT_TRUE(r.dirty);
-	EXPECT_EQ(r.card[7 * PAGE + 7], 8);
+	EXPECT_TRUE(r.cards[0].dirty);
+	EXPECT_EQ(r.cards[0].data[7 * PAGE + 7], 8);
 	wr[3] = 4;
 	EXPECT_EQ(Status(Send(r, 0x35, wr)), 2);
-	EXPECT_EQ(r.card[4 * PAGE], 0x95);
+	EXPECT_EQ(r.cards[0].data[4 * PAGE], 0x95);
 
 	// HALT deselects: page access needs a new SELECT.
 	EXPECT_EQ(Status(Send(r, 0x27, {h0, h1, 0, 0, 0, 0, 0, 0})), 0);
@@ -87,14 +87,14 @@ TEST(NamcoICCard, ReadAndWriteJob)
 TEST(NamcoICCard, Tekken5WritePage)
 {
 	Reader r;
-	r.card = NewBlank(UID, 12345678, Title::Tekken5);
+	r.cards = {{NewBlank(UID, 12345678, Title::Tekken5)}};
 	Send(r, 0x20, std::vector<u8>(8));
 	Send(r, 0x22, std::vector<u8>(UID, UID + 8));
 
 	// Captured from Tekken 5 DR's CARD OPTIONS write/read test: random bytes to the last page.
 	const std::vector<u8> wr = {0, 1, 0, 0, 0, 0x4D, 0x13, 0x9A, 0x90, 0x7E, 0xD7, 0x43, 0xBE, 0x69, 0, 0};
 	EXPECT_EQ(Status(Send(r, 0x25, wr)), 0);
-	EXPECT_TRUE(r.dirty);
+	EXPECT_TRUE(r.cards[0].dirty);
 	const std::vector<u8> rd = Send(r, 0x24, {0, 1, 0, 0x4D, 0, 0, 0, 0}); // and its read-back
 	ASSERT_EQ(rd.size(), 7u + PAGE);
 	EXPECT_EQ(Status(rd), 0);
@@ -138,4 +138,105 @@ TEST(NamcoICCard, Tekken5BlankCard)
 	EXPECT_EQ(Tekken5Region("NM00019 TE53, Ver.B2 a026051307467a.ps2"), 2);
 	EXPECT_EQ(Tekken5Region("NM00019 TE51, Ver.B4 a026051314505a.ps2"), 0);
 	EXPECT_EQ(NewBlank(UID, 1, Title::Tekken5, 2)[4 * PAGE + 3], 0x30);
+}
+
+// The jobs SDBZ runs (DBALOAD step tables 0x3dfc80 detect, 0x3dfbe0 read, 0x3dfc30 write) with two
+// cards on the reader, as its skill inheritance does: REQUEST mode = card index ^ 1 for reads, 1 otherwise;
+// ANTICOLLISION pp 0 with no UID, or pp 0x20 with the target card's UID for writes; every job ends with HALT.
+struct Job
+{
+	u16 count = 0; // ANTICOLLISION status + 1, as step_anticollision_recv stores it
+	std::vector<u8> uid;
+	u8 h0 = 0, h1 = 0;
+};
+
+static bool Open(Reader& r, Job& j, u16 mode, const u8* target = nullptr)
+{
+	if (Status(Send(r, 0x20, {static_cast<u8>(mode >> 8), static_cast<u8>(mode), 0, 0, 0, 0, 0, 0})) != 0)
+		return false; // step_request_recv: any other status fails the job
+	std::vector<u8> anti = {0, static_cast<u8>(target ? 0x20 : 0)};
+	anti.insert(anti.end(), target ? target : UID, (target ? target : UID) + 8);
+	if (!target)
+		std::fill(anti.begin() + 2, anti.end(), u8{0});
+	anti.insert(anti.end(), 6, u8{0});
+	const std::vector<u8> a = Send(r, 0x21, anti);
+	if (a.size() != 15 || Status(a) > 1)
+		return false;
+	j.count = Status(a) + 1;
+	j.uid.assign(a.begin() + 6, a.begin() + 14);
+	const std::vector<u8> s = Send(r, 0x22, j.uid);
+	if (s.size() != 15 || Status(s) != 0)
+		return false;
+	j.h0 = s[6];
+	j.h1 = s[7];
+	return true;
+}
+
+static void Halt(Reader& r, const Job& j)
+{
+	Send(r, 0x27, {j.h0, j.h1, 0, 0, 0, 0, 0, 0});
+}
+
+TEST(NamcoICCard, TwoCardsOnOneReader)
+{
+	static const u8 UID2[8] = {0x04, 9, 9, 9, 9, 9, 9, 9};
+	Reader r;
+	r.cards = {{NewBlank(UID, 11111111)}, {NewBlank(UID2, 22222222)}};
+
+	// Detect: two cards answer.
+	Job d;
+	ASSERT_TRUE(Open(r, d, 1));
+	EXPECT_EQ(d.count, 2);
+	Halt(r, d);
+
+	// Read card 0, then card 1: two different cards.
+	Job c0, c1;
+	ASSERT_TRUE(Open(r, c0, 1));
+	EXPECT_EQ(c0.count, 2);
+	EXPECT_EQ(Send(r, 0x34, {c0.h0, c0.h1, 0, 6, 0, 1, 0, 0})[6 + 7], 11111111 & 0xff);
+	Halt(r, c0);
+	ASSERT_TRUE(Open(r, c1, 0));
+	EXPECT_NE(c0.uid, c1.uid);
+	EXPECT_EQ(Send(r, 0x34, {c1.h0, c1.h1, 0, 6, 0, 1, 0, 0})[6 + 7], 22222222 & 0xff);
+	Halt(r, c1);
+
+	// Both halted: mode 0 finds nobody, the next detect (mode 1) finds both again.
+	Job none;
+	EXPECT_FALSE(Open(r, none, 0));
+	ASSERT_TRUE(Open(r, d, 1));
+	EXPECT_EQ(d.count, 2);
+	Halt(r, d);
+
+	// Write each card by its UID: the data lands on that card only.
+	for (const Job* c : {&c1, &c0})
+	{
+		Job w;
+		ASSERT_TRUE(Open(r, w, 1, c->uid.data()));
+		EXPECT_EQ(w.uid, c->uid);
+		std::vector<u8> wr = {w.h0, w.h1, 0, 7, 0, 1, c->uid[1], 0, 0, 0, 0, 0, 0, 0, 0, 0};
+		EXPECT_EQ(Status(Send(r, 0x35, wr)), 0);
+		Halt(r, w);
+	}
+	EXPECT_EQ(r.cards[0].data[7 * PAGE], UID[1]);
+	EXPECT_EQ(r.cards[1].data[7 * PAGE], UID2[1]);
+	EXPECT_TRUE(r.cards[0].dirty && r.cards[1].dirty);
+
+	// A UID that isn't on the reader: nobody answers.
+	static const u8 GONE[8] = {0x04, 7, 7, 7, 7, 7, 7, 7};
+	EXPECT_FALSE(Open(r, none, 1, GONE));
+}
+
+TEST(NamcoICCard, OneCardHaltedThenRead)
+{
+	// One card: detect halts it, the read job (mode 1) wakes it again; a mode 0 job after a HALT finds none.
+	Reader r;
+	r.cards = {{NewBlank(UID, 12345678)}};
+	Job d;
+	ASSERT_TRUE(Open(r, d, 1));
+	EXPECT_EQ(d.count, 1);
+	Halt(r, d);
+	Job none;
+	EXPECT_FALSE(Open(r, none, 0));
+	ASSERT_TRUE(Open(r, d, 1));
+	EXPECT_EQ(d.count, 1);
 }

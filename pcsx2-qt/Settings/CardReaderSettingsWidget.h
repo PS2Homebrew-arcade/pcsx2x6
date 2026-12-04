@@ -40,10 +40,12 @@ private:
 	void renameSelected();
 	void deleteSelected();
 	void cardMenu(const QPoint& pos);
-	void selectForReader(u32 slot);
+	void selectForReader(u32 slot, u32 index = 0);
 	void insertPreselected(u32 slot);
 	void eject(u32 slot);
 	bool printedCards() const;
+	bool stackable() const; // the reader takes a second card stacked on the first (IC)
+	void slotMenu(u32 slot, const QPoint& pos);
 	void updatePreview();
 	void pollApi();
 	static QImage renderCard(const QImage& face);
@@ -58,7 +60,7 @@ private:
 	QString m_api_text; // what the API last said about the reader
 	QWidget* m_slot_root[2];
 	QLabel* m_slot_label[2]; // what is on the reader
-	QListWidget* m_slot_card[2]; // the reader's pre-selected card
+	QListWidget* m_slot_card[2]; // the reader's pre-selected cards
 	QString m_slot_shown[2]; // pre-selected card (and its time) the slot shows
 	QToolButton* m_insert[2];
 	QToolButton* m_eject[2];
