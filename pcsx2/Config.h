@@ -250,6 +250,15 @@ enum class GSBezelFitMode : u8
 	MaxCount
 };
 
+// Where an arcade card reader's UART bytes go (DEV9/ACCardReader.h).
+enum class ArcadeCardBackend : u8
+{
+	Native, // reader emulated inside PCSX2x6
+	External, // bytes passed through a pipe to an external reader program
+	Disabled, // no reader on the UART
+	MaxCount
+};
+
 enum class MemoryCardType
 {
 	Empty,
@@ -1355,7 +1364,13 @@ struct Pcsx2Config
 		bool RAMVerboseReads{false};
 		bool ATAVerboseReads{false};
 		bool UARTVerbose{false};
-		
+		ArcadeCardBackend CardReaderBackend = ArcadeCardBackend::Native;
+		std::string CardReaderPipe; // empty = the reader's default pipe
+		std::string CardReaderFolder; // root of the per-game card folders, empty = <data>/cards
+		bool CardReaderKeepOriginal{false}; // keep an old .bin card's original file in backups/ when it is converted
+
+		static const char* CardReaderBackendNames[];
+
 		void LoadSave(SettingsWrapper& wrap);
 
 		bool operator==(const ArcadeOptions& right) const;
