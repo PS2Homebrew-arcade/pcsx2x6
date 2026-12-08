@@ -366,6 +366,9 @@ static u16 m_jvsButtonState[JVS_PLAYER_COUNT] = {};
 // motor on general-purpose output byte 0 bit 4, three cam sensors on P1 switch byte 0:
 // bit 3 (A, must rise within 600 polls), bit 0 (B, "CS") and bit 2 (C), both within 3600 polls
 // (Zennou Training namcoV290RW*, 0x154aa0). The motor turns a cam; each sensor sees one window.
+// B's window overlaps C's: THE IDOLM@STER (IDLLOAD shutter task 0x36e548, position table 0x4e73f8) stops
+// the cam just after C rises and ejects a card only there, where it reads B and C both high
+// (position 0). Over one turn: A, nothing, B, B+C, C, nothing.
 static bool s_shutter = false;
 static u8 s_shutter_motor = 0;
 static u32 s_shutter_phase = 0;
@@ -374,8 +377,15 @@ static u8 ShutterSensors()
 {
 	if (s_shutter_motor & 0x10)
 		s_shutter_phase = (s_shutter_phase + 1) % SHUTTER_TURN;
-	const u32 q = s_shutter_phase * 4 / SHUTTER_TURN;
-	return (q == 0) ? 0x08 : (q == 1) ? 0x01 : (q == 2) ? 0x04 : 0x00;
+	const u32 p = s_shutter_phase;
+	u8 sensors = 0;
+	if (p < 30)
+		sensors |= 0x08; // A
+	if (p >= 40 && p < 90)
+		sensors |= 0x01; // B
+	if (p >= 60 && p < 100)
+		sensors |= 0x04; // C
+	return sensors;
 }
 static u8 m_testButtonState = 0;
 static u16 m_jvsScreenPosX[JVS_PLAYER_COUNT] = {};
