@@ -85,8 +85,11 @@
 
 #include "DEV9/ACATA.h"
 #include "DEV9/ACATAPI.h"
+#include "DEV9/ACCardReader.h"
 #include "DEV9/ACJV.h"
+#include "DEV9/ACMnFlash.h"
 #include "DEV9/ACSRAM.h"
+#include "DEV9/ACUART.h"
 
 namespace VMManager
 {
@@ -191,6 +194,7 @@ static std::pair<u32, u32> s_elf_text_range;
 static bool s_elf_executed = false;
 static std::string s_elf_override;
 static std::string s_acgame;
+static std::string s_acgame_data_directory;
 static std::string s_acgame_serial;
 std::string ArcadeiLinkID;
 static std::string s_input_profile_name;
@@ -344,6 +348,12 @@ std::string VMManager::GetDiscPath()
 {
 	std::unique_lock lock(s_info_mutex);
 	return CDVDsys_GetFile(CDVDsys_GetSourceType());
+}
+
+std::string VMManager::GetArcadeGameDataDirectory()
+{
+	std::unique_lock lock(s_info_mutex);
+	return s_acgame_data_directory;
 }
 
 std::string VMManager::GetDiscSerial()
@@ -1447,6 +1457,7 @@ bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 				s_elf_override = Path::Combine(basedir, INI.GetStringValue("data", "elf", "boot.elf"));
 				EmuConfig.CurrentGameArgs = INI.GetStringValue("data", "args");
 				ACSRAM::filepath = Path::Combine(basedir, INI.GetStringValue("data", "sram", "sram.bin"));
+				ACMnFlash::filepath = Path::Combine(basedir, "mnflash.bin");
 				// JVS device mode: an explicit jvsmode= in the .acgame overrides (force/legacy); otherwise it is
 				// derived from the gameid alone (ACJV::ResolveModeFromGameId), so a .acgame needs only its gameid.
 				std::string jvsmode = INI.GetStringValue("data", "jvsmode", "");
@@ -1500,6 +1511,11 @@ bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 				Console.WriteLnFmt(Color_Green, "ACGAME: elf:'{}'", s_elf_override);
 				Console.WriteLnFmt(Color_Green, "ACGAME: sram:'{}'", ACSRAM::filepath);
 				Console.WriteLnFmt(Color_Green, "ACGAME: media:'{}'", ACATA::imgpath);
+
+				{
+					std::unique_lock lock(s_info_mutex);
+					s_acgame_data_directory = std::move(basedir);
+				}
 
 				return true;
 			}
@@ -1930,9 +1946,11 @@ void VMManager::Shutdown(bool save_resume_state)
 	s_sys256_mode = false;
 	ClearELFInfo();
 	CDVDsys_ClearFiles();
+	ACUART::SetupGameHandler({}); // unplug the card reader (closes an external reader pipe)
 
 	{
 		std::unique_lock lock(s_info_mutex);
+		s_acgame_data_directory = {};
 		ClearDiscDetails();
 	}
 
@@ -3423,6 +3441,7 @@ void VMManager::CheckForConfigChanges(const Pcsx2Config& old_config)
 		CheckForPatchConfigChanges(old_config);
 		SPU2::CheckForConfigChanges(old_config);
 		CheckForDEV9ConfigChanges(old_config);
+		ACCardReader::CheckForConfigChanges(old_config);
 		CheckForMemoryCardConfigChanges(old_config);
 		USB::CheckForConfigChanges(old_config);
 	}

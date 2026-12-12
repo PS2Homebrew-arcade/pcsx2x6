@@ -90,6 +90,11 @@ void SettingsWidget::setTabVisible(QWidget* tab, bool is_visible, QWidget* switc
 	m_tab_widget->setTabVisible(index, is_visible);
 }
 
+void SettingsWidget::setTabTitle(QWidget* tab, const QString& name)
+{
+	m_tab_widget->setTabText(m_tab_widget->indexOf(tab), name);
+}
+
 void SettingsWidget::updateTabMargins(QScrollArea* scroll_area)
 {
 	if (!scroll_area->widget()->layout())

@@ -163,6 +163,7 @@
     <ClCompile Include="Settings\AudioSettingsWidget.cpp" />
     <ClCompile Include="Settings\MemoryCardConvertDialog.cpp" />
     <ClCompile Include="Settings\MemoryCardSettingsWidget.cpp" />
+    <ClCompile Include="Settings\CardReaderSettingsWidget.cpp" />
     <ClCompile Include="Settings\DEV9DnsHostDialog.cpp" />
     <ClCompile Include="Settings\DEV9SettingsWidget.cpp" />
     <ClCompile Include="Settings\DEV9UiCommon.cpp" />
@@ -209,6 +210,7 @@
     <QtMoc Include="Settings\AudioSettingsWidget.h" />
     <QtMoc Include="Settings\MemoryCardConvertDialog.h" />
     <QtMoc Include="Settings\MemoryCardSettingsWidget.h" />
+    <QtMoc Include="Settings\CardReaderSettingsWidget.h" />
     <QtMoc Include="Settings\DEV9DnsHostDialog.h" />
     <QtMoc Include="Settings\DEV9SettingsWidget.h" />
     <QtMoc Include="Settings\DEV9UiCommon.h" />
@@ -322,6 +324,8 @@
     <QtUi Include="Settings\AdvancedSettingsWidget.ui" />
     <QtUi Include="Settings\AudioExpansionSettingsDialog.ui" />
     <QtUi Include="Settings\AudioSettingsWidget.ui" />
+    <QtUi Include="Settings\CardReaderCardsTab.ui" />
+    <QtUi Include="Settings\CardReaderConfigTab.ui" />
     <QtUi Include="Settings\AudioStretchSettingsDialog.ui" />
     <QtUi Include="Settings\BIOSSettingsWidget.ui" />
     <QtUi Include="Settings\ControllerBindingWidget.ui" />

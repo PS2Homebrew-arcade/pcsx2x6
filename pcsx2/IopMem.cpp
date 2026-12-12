@@ -8,11 +8,13 @@
 #include "SPU2/spu2.h"
 #include "DEV9/DEV9.h"
 #include "DEV9/ACATA.h"
+#include "DEV9/ACMnFlash.h"
 #include "DEV9/ACRAM.h"
 #include "DEV9/ACSRAM.h"
 #include "DEV9/ACJV.h"
 #include "DEV9/ACCORE.h"
 #include "DEV9/ACUART.h"
+#include "DEV9/ACCardReader.h"
 #include "IopHw.h"
 
 uptr *psxMemWLUT = nullptr;
@@ -121,12 +123,17 @@ u8 iopMemRead8(u32 mem)
 		return ACSRAM::Read16(mem);
 	// Arcade HW 8-bit dispatch: IOP firmware does byte reads on 16-bit MMIO.
 	// Without this, byte reads to ACRAM/ATA/JVS/ACCORE returned 0.
+	} else if (ACMnFlash::IsRange(mem)) {
+		return ACMnFlash::Read8(mem);
 	} else if ((t & 0xFF00) == ACRAM_RANGE) {
 		u16 val16 = ACRAM::Read16(mem & ~1);
 		return (mem & 1) ? (u8)(val16 >> 8) : (u8)val16;
 	} else if ((t & 0xFF00) == ACATA_RANGE) {
 		u16 val16 = ACATA::read16(mem & ~1);
 		return (mem & 1) ? (u8)(val16 >> 8) : (u8)val16;
+	} else if (ACCardReader::IsPortRange(mem)) {
+		const u16 v = ACCardReader::PortRead16(mem & ~1);
+		return (mem & 1) ? (u8)(v >> 8) : (u8)v;
 	} else if (t == ACJV_RANGE) {
 		u16 val16 = ACJV::Read16(mem & ~1);
 		return (mem & 1) ? (u8)(val16 >> 8) : (u8)val16;
@@ -178,12 +185,16 @@ u16 iopMemRead16(u32 mem)
 			V = ACCORE::Read16(mem);
 		}
 		return V;
+	} else if (ACCardReader::IsPortRange(mem)) {
+		return ACCardReader::PortRead16(mem);
 	} else if (t == ACJV_RANGE) {
 		V = ACJV::Read16(mem);
     	// Console.Error("%-16s %08X:  %04X", "ACJV::read16", mem, V);
 		return V;
 	} else if (t == ACSRAM_RANGE) {
 		return ACSRAM::Read16(mem);
+	} else if (ACMnFlash::IsRange(mem)) {
+		return ACMnFlash::Read8(mem);
 	} else if ((t & 0xFF00) == ACRAM_RANGE) {
 		return ACRAM::Read16(mem);
 	} else if ((t & 0xFF00) == ACATA_RANGE) {
@@ -319,6 +330,10 @@ void iopMemWrite8(u32 mem, u8 value)
 	{
 		psxHw4Write8(mem, value);
 	}
+	else if (ACMnFlash::IsRange(mem))
+	{
+		ACMnFlash::Write8(mem, value);
+	}
 	else if ((t & 0xFF00) == ACRAM_RANGE)
 	{
 		u16 cur = ACRAM::Read16(mem & ~1);
@@ -390,6 +405,8 @@ void iopMemWrite16(u32 mem, u16 value)
 		if (ACJV::enabled) {
 			ACJV::Write16(mem, value);
 		}
+	} else if (ACMnFlash::IsRange(mem)) {
+		ACMnFlash::Write8(mem, (u8)value);
 	} else if ((t & 0xFF00) == ACRAM_RANGE) {
 		ACRAM::Write16(mem, value);
 	} else if (t == ACSRAM_RANGE) {
@@ -399,6 +416,8 @@ void iopMemWrite16(u32 mem, u16 value)
 			ACUART::Write16(mem, value);
 		else
 			ACCORE::Write16(mem, value);
+	} else if (ACCardReader::IsPortRange(mem)) {
+		ACCardReader::PortWrite16(mem, value);
 	} else if ((t & 0xFF00) == 0x1300) {
 		ACCORE::Interrupt(mem, value);
 	} else
