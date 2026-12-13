@@ -42,11 +42,15 @@ namespace ACNamcoICCard
 		Tekken5, // Tekken 5 / 5.1 / DR: 76 50 99 rd, r = region, d = digit sum of page 4 bytes 4-7 mod 10
 	};
 
-	// Tekken 5's cabinet region: the dongle's PS2AC02 tag (JPN, EXP1, EXP2, EXP3). A card only works in
-	// cabinets of the region it was issued for.
-	inline u8 Tekken5Region(std::string_view dongle_name)
+	// Tekken 5's cabinet region comes from the dongle's PS2AC02 tag (JPN, EXP1, EXP2, EXP3); a card only
+	// works in cabinets of the region it was issued for. The region a Tekken 5 card was issued for 
+	// (page 4 = 76 50 99 rd), -1 when it isn't a Tekken 5 card.
+	inline int Tekken5CardRegion(const std::vector<u8>& img)
 	{
-		return dongle_name.find("TE53") != std::string_view::npos ? 2 : 0;
+		if (img.size() < 5 * PAGE || img[4 * PAGE] != 0x76 || img[4 * PAGE + 1] != 0x50 || img[4 * PAGE + 2] != 0x99)
+			return -1;
+		const u8 r = img[4 * PAGE + 3] >> 4;
+		return (r >= 1 && r <= 3) ? r - 1 : -1;
 	}
 
 	// Page 4 bytes 0-3 for a Tekken 5 card whose page 4 bytes 4-7 are 'info' (both big-endian).

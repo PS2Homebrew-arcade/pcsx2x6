@@ -168,7 +168,19 @@ std::vector<std::string> ACCardReader::ListCards(const std::string& dir)
 	return ret;
 }
 
-std::string ACCardReader::CreateCard(std::string_view serial, const std::string& dir, std::string_view name)
+bool ACCardReader::HasCardRegions(std::string_view serial)
+{
+	const ReaderInfo* info = GetReaderInfo(serial);
+	return info && info->protocol == Protocol::Excard && serial != "NM00027"; // Tekken 5 / 5.1 / DR
+}
+
+int ACCardReader::GetCardRegion(const std::string& path)
+{
+	ACCardFile::Card card;
+	return ACCardFile::Load(path, &card, nullptr) ? ACNamcoICCard::Tekken5CardRegion(card.data) : -1;
+}
+
+std::string ACCardReader::CreateCard(std::string_view serial, const std::string& dir, std::string_view name, u8 region)
 {
 	const ReaderInfo* info = GetReaderInfo(serial);
 	if (!info || !info->card_size)
@@ -193,9 +205,7 @@ std::string ACCardReader::CreateCard(std::string_view serial, const std::string&
 		for (u8& b : uid)
 			b = static_cast<u8>(rd());
 		uid[0] = 0x04; // NXP-style manufacturer byte, cosmetic
-		const ACNamcoICCard::Title title = (serial == "NM00027") ? ACNamcoICCard::Title::SDBZ : ACNamcoICCard::Title::Tekken5;
-		// Tekken cards are issued for the cabinet's region, read off the dongle the game last booted with.
-		const u8 region = ACNamcoICCard::Tekken5Region(Host::GetBaseStringSettingValue("MemoryCards", "Slot1_Filename"));
+		const ACNamcoICCard::Title title = HasCardRegions(serial) ? ACNamcoICCard::Title::Tekken5 : ACNamcoICCard::Title::SDBZ;
 		img = ACNamcoICCard::NewBlank(uid, rd() % 100000000, title, region);
 	}
 	ACCardFile::Card card;

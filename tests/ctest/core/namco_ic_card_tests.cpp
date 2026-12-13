@@ -135,9 +135,12 @@ TEST(NamcoICCard, Tekken5BlankCard)
 	EXPECT_EQ(Tekken5Signature(0x12345678, 1), 0x76509926u);
 	EXPECT_EQ(Tekken5Signature(0, 2), 0x76509930u);
 	EXPECT_EQ(Tekken5Signature(0, 3), 0x76509930u);
-	EXPECT_EQ(Tekken5Region("NM00019 TE53, Ver.B2 a026051307467a.ps2"), 2);
-	EXPECT_EQ(Tekken5Region("NM00019 TE51, Ver.B4 a026051314505a.ps2"), 0);
+	EXPECT_EQ(NewBlank(UID, 1, Title::Tekken5, 0)[4 * PAGE + 3], 0x10);
+	EXPECT_EQ(NewBlank(UID, 1, Title::Tekken5, 1)[4 * PAGE + 3], 0x20);
 	EXPECT_EQ(NewBlank(UID, 1, Title::Tekken5, 2)[4 * PAGE + 3], 0x30);
+	for (u8 r = 0; r < 3; r++)
+		EXPECT_EQ(Tekken5CardRegion(NewBlank(UID, 1, Title::Tekken5, r)), r);
+	EXPECT_EQ(Tekken5CardRegion(NewBlank(UID, 1)), -1); // SDBZ
 }
 
 // The jobs SDBZ runs (DBALOAD step tables 0x3dfc80 detect, 0x3dfbe0 read, 0x3dfc30 write) with two
