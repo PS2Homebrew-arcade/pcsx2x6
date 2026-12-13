@@ -29,6 +29,8 @@ public:
 	CardReaderSettingsWidget(SettingsWindow* dialog, QWidget* parent);
 	~CardReaderSettingsWidget();
 
+	static QImage renderCard(const QImage& face);
+
 private:
 	std::string selectedSerial() const;
 	std::string cardDirectory() const;
@@ -48,7 +50,7 @@ private:
 	void slotMenu(u32 slot, const QPoint& pos);
 	void updatePreview();
 	void pollApi();
-	static QImage renderCard(const QImage& face);
+	void editSelected();
 	static QImage cardFace(const std::string& path);
 	static QImage inkFace(const QImage& ink);
 
