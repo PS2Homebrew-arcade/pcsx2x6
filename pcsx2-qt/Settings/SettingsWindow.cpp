@@ -370,8 +370,6 @@ void SettingsWindow::reopen(const QString& message)
 
 void SettingsWindow::addWidget(QWidget* widget, QString title, QString icon, QString help_text)
 {
-	const int index = m_ui.settingsCategory->count();
-
 	QListWidgetItem* item = new QListWidgetItem(m_ui.settingsCategory);
 	item->setText(title);
 	if (!icon.isEmpty())
@@ -379,7 +377,7 @@ void SettingsWindow::addWidget(QWidget* widget, QString title, QString icon, QSt
 
 	m_ui.settingsContainer->addWidget(widget);
 
-	m_category_help_text[index] = std::move(help_text);
+	m_category_help_text.append(std::move(help_text));
 }
 
 void SettingsWindow::registerWidgetHelp(QObject* object, QString title, QString recommended_value, QString text)
