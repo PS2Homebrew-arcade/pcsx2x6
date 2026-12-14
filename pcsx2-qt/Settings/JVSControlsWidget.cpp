@@ -139,7 +139,6 @@ JVSControlsWidget::JVSControlsWidget(QWidget* parent, ControllerSettingsWindow* 
 		"Arcade", "SuppressDaemon", true);
 
 	// Item order MUST match the QStackedWidget page order in the .ui.
-	m_ui.pageSelector->addItem(tr("System"));
 	m_ui.pageSelector->addItem(tr("Fighting"));
 	m_ui.pageSelector->addItem(tr("Racing"));
 	m_ui.pageSelector->addItem(tr("Taiko Drum"));
@@ -150,9 +149,11 @@ JVSControlsWidget::JVSControlsWidget(QWidget* parent, ControllerSettingsWindow* 
 	connect(m_ui.pageSelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
 		m_ui.pageStack, &QStackedWidget::setCurrentIndex);
 
-	connect(m_ui.viewBindings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(0); });
-	connect(m_ui.viewSettings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(1); });
-	connect(m_ui.viewMacros, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(2); });
+	connect(m_ui.viewSystem, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(0); });
+	connect(m_ui.viewBindings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(1); });
+	connect(m_ui.viewSettings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(2); });
+	connect(m_ui.viewMacros, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(3); });
+	m_ui.viewStack->setCurrentIndex(1); // Bindings is checked in the .ui
 
 	connect(g_emu_thread, &EmuThread::onInputDevicesEnumerated, this,
 		[this](const QList<QPair<QString, QString>>&) { refreshAimDevices(); });
@@ -324,17 +325,17 @@ void JVSControlsWidget::autoPickInputPage()
 		return;
 	m_autoPickedGameId = gameid;
 	// Page index in the combo/stack (must match the addItem order above).
-	int page = 0;
+	int page;
 	switch (ACJV::GetMode())
 	{
-		case JVS_MODE::FIGHTING:  page = 1; break;
-		case JVS_MODE::DRIVE:     page = 2; break;
-		case JVS_MODE::DRUM:      page = 3; break;
-		case JVS_MODE::TWINSTICK: page = 4; break;
-		case JVS_MODE::LIGHTGUN:  page = 5; break;
-		case JVS_MODE::STANDARD:  page = 6; break;
-		case JVS_MODE::TOUCH:     page = 7; break;
-		default:                  page = 0; break;
+		case JVS_MODE::FIGHTING:  page = 0; break;
+		case JVS_MODE::DRIVE:     page = 1; break;
+		case JVS_MODE::DRUM:      page = 2; break;
+		case JVS_MODE::TWINSTICK: page = 3; break;
+		case JVS_MODE::LIGHTGUN:  page = 4; break;
+		case JVS_MODE::STANDARD:  page = 5; break;
+		case JVS_MODE::TOUCH:     page = 6; break;
+		default:                  return; // no game / unknown mode: keep the current page
 	}
 	m_ui.pageSelector->setCurrentIndex(page);
 }
