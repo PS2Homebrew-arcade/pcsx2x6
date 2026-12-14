@@ -56,6 +56,16 @@
         </property>
        </widget>
       </item>
+      <item row="2" column="0" colspan="2">
+       <widget class="QCheckBox" name="enablePS2Ports">
+        <property name="toolTip">
+         <string>Arcade games read the JVS controls. Homebrew and games that use PADMAN can read the PS2 controller ports too.</string>
+        </property>
+        <property name="text">
+         <string>Enable PS2 Controller Ports (homebrew)</string>
+        </property>
+       </widget>
+      </item>
       <item row="0" column="0" colspan="2">
        <widget class="QLabel" name="label">
         <property name="text">
@@ -346,6 +356,7 @@
   <tabstop>mouseSettings</tabstop>
   <tabstop>multitapPort1</tabstop>
   <tabstop>multitapPort2</tabstop>
+  <tabstop>enablePS2Ports</tabstop>
   <tabstop>useProfileHotkeyBindings</tabstop>
   <tabstop>deviceList</tabstop>
  </tabstops>
