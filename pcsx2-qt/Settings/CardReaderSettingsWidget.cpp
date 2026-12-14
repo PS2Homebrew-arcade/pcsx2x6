@@ -35,6 +35,9 @@
 #include <QtGui/QPixmap>
 #include <QtGui/QTransform>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QDialogButtonBox>
+#include <QtWidgets/QFormLayout>
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QInputDialog>
 #include <QtWidgets/QLabel>
@@ -45,6 +48,17 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QToolButton>
 #include <QtWidgets/QTreeWidget>
+
+static QString regionName(int region)
+{
+	switch (region)
+	{
+		case 0: return CardReaderSettingsWidget::tr("Japan (TE51, TED1)");
+		case 1: return CardReaderSettingsWidget::tr("Export 1 (TE52, TED2)");
+		case 2: return CardReaderSettingsWidget::tr("Export 2 (TE53)");
+		default: return CardReaderSettingsWidget::tr("Unknown region");
+	}
+}
 
 static QIcon dimmableIcon(const QPixmap& pm)
 {
@@ -264,8 +278,18 @@ void CardReaderSettingsWidget::refreshCards()
 		const std::string path = Path::Combine(dir, name);
 		QTreeWidgetItem* item = new QTreeWidgetItem(m_reader.cards);
 		item->setText(0, QString::fromStdString(name));
-		item->setText(1, ACCardFile::IsLegacyCardFile(name) ? tr("%1 (old .bin)").arg(media) : media);
-		item->setToolTip(1, ACCardFile::IsLegacyCardFile(name) ? tr("Saved as .card.png the next time the game writes it.") : QString());
+		QString type = ACCardFile::IsLegacyCardFile(name) ? tr("%1 (old .bin)").arg(media) : media;
+		QString tip = ACCardFile::IsLegacyCardFile(name) ? tr("Saved as .card.png the next time the game writes it.") : QString();
+		if (ACCardReader::HasCardRegions(selectedSerial()))
+		{
+			const int region = ACCardReader::GetCardRegion(path);
+			type += QStringLiteral(", ") + regionName(region);
+			tip = (region < 0 ? tr("Not a Tekken 5 card: the game will reject it.") :
+			                    tr("Issued for %1: The game might reject it.").arg(regionName(region))) +
+			      (tip.isEmpty() ? QString() : QLatin1Char('\n') + tip);
+		}
+		item->setText(1, type);
+		item->setToolTip(1, tip);
 		item->setText(2, QLocale::system().toString(QFileInfo(QString::fromStdString(path)).lastModified(), QLocale::ShortFormat));
 		if (printedCards())
 			item->setIcon(0, QPixmap::fromImage(renderCard(cardFace(path)).scaled(m_reader.cards->iconSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
@@ -448,11 +472,47 @@ void CardReaderSettingsWidget::cardMenu(const QPoint& pos)
 void CardReaderSettingsWidget::onNewCard()
 {
 	const std::string serial = selectedSerial();
-	const QString name = QInputDialog::getText(this, tr("New Card"), tr("Card name:"), QLineEdit::Normal,
-		QStringLiteral("card%1").arg(m_reader.cards->topLevelItemCount() + 1));
+	const QString default_name = QStringLiteral("card%1").arg(m_reader.cards->topLevelItemCount() + 1);
+	QString name;
+	int region = 0;
+	if (!ACCardReader::HasCardRegions(serial))
+	{
+		name = QInputDialog::getText(this, tr("New Card"), tr("Card name:"), QLineEdit::Normal, default_name);
+	}
+	else
+	{
+		QDialog dlg(this);
+		dlg.setWindowTitle(tr("New Card"));
+		QFormLayout* form = new QFormLayout(&dlg);
+		QLineEdit* edit = new QLineEdit(default_name, &dlg);
+		QComboBox* combo = new QComboBox(&dlg);
+		for (int r = 0; r < 3; r++)
+			combo->addItem(regionName(r));
+		combo->setPlaceholderText(tr("Select the card's region"));
+		combo->setCurrentIndex(-1);
+		form->addRow(tr("Card name:"), edit);
+		form->addRow(tr("Region:"), combo);
+		QLabel* hint = new QLabel(tr("The card only works with games of this region; it can't be changed later."), &dlg);
+		hint->setWordWrap(true);
+		form->addRow(hint);
+		QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+		QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
+		const auto validate = [&]() { ok->setEnabled(combo->currentIndex() >= 0 && !edit->text().isEmpty()); };
+		validate();
+		connect(combo, &QComboBox::currentIndexChanged, &dlg, validate);
+		connect(edit, &QLineEdit::textChanged, &dlg, validate);
+		connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+		connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+		form->addRow(buttons);
+		if (dlg.exec() == QDialog::Accepted)
+		{
+			name = edit->text();
+			region = combo->currentIndex();
+		}
+	}
 	if (name.isEmpty())
 		return;
-	const std::string path = ACCardReader::CreateCard(serial, cardDirectory(), name.toStdString());
+	const std::string path = ACCardReader::CreateCard(serial, cardDirectory(), name.toStdString(), static_cast<u8>(region));
 	if (path.empty())
 	{
 		QMessageBox::critical(this, tr("New Card"), tr("Could not create the card. Does a card with that name already exist?"));
