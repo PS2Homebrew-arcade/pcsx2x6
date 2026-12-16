@@ -146,6 +146,7 @@ bool ACUART::SetupGameHandler(const std::string& S) {
     ResetTransmitState();
     if (!s_device)
         return false;
+    ResetTransmitState();
     s_device->Reset();
     return true;
 }
