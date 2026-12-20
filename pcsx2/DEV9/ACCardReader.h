@@ -81,8 +81,12 @@ namespace ACCardReader
 	// Card images (*.bin) in a card folder, file names only.
 	std::vector<std::string> ListCards(const std::string& dir);
 
-	// Writes a fresh card image the game will accept as unissued. Returns the full path.
-	std::string CreateCard(std::string_view serial, const std::string& dir, std::string_view name);
+	bool HasCardRegions(std::string_view serial);
+	int GetCardRegion(const std::string& path);
+
+	// Writes a fresh card image the game will accept as unissued, for 'region' when the game has regions
+	// (ignored otherwise). Returns the full path. I hate this.
+	std::string CreateCard(std::string_view serial, const std::string& dir, std::string_view name, u8 region);
 
 	// A card and the files that go with it (an old .bin card's print and art, an external
 	// reader's .meta and render) are renamed, or moved to backups/, together. Not while the card
