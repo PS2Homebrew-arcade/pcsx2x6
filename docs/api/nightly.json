@@ -1,74 +1,74 @@
 {
     "data": [
         {
-            "version": "v0.3.5",
-            "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/tag/v0.3.5",
+            "version": "v0.3.4",
+            "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/tag/v0.3.4",
             "semverMajor": 0,
             "semverMinor": 3,
-            "semverPatch": 5,
-            "description": "- [fix: card printer line pitch](https://github.com/PS2Homebrew-arcade/pcsx2x6/pull/176)\n\n----",
+            "semverPatch": 4,
+            "description": "- [fix: create card region](https://github.com/PS2Homebrew-arcade/pcsx2x6/pull/177)\n\n----",
             "assets": {
                 "Linux": [
                     {
-                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.5/pcsx2x6-v0.3.5-linux-appimage-x64-Qt.AppImage",
-                        "displayName": "pcsx2x6-v0.3.5-linux-appimage-x64-Qt.AppImage",
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.4/pcsx2x6-v0.3.4-linux-appimage-x64-Qt.AppImage",
+                        "displayName": "pcsx2x6-v0.3.4-linux-appimage-x64-Qt.AppImage",
                         "additionalTags": [
                             "x64",
                             "Qt"
                         ],
                         "downloadCount": 0,
-                        "size": 62634488
+                        "size": 62630392
                     },
                     {
-                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.5/pcsx2x6-v0.3.5-linux-flatpak-x64-Qt.flatpak",
-                        "displayName": "pcsx2x6-v0.3.5-linux-flatpak-x64-Qt.flatpak",
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.4/pcsx2x6-v0.3.4-linux-flatpak-x64-Qt.flatpak",
+                        "displayName": "pcsx2x6-v0.3.4-linux-flatpak-x64-Qt.flatpak",
                         "additionalTags": [
                             "x64",
                             "Qt"
                         ],
                         "downloadCount": 0,
-                        "size": 30307640
+                        "size": 30063096
                     }
                 ],
                 "MacOS": [
                     {
-                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.5/pcsx2x6-v0.3.5-macos-Qt.tar.xz",
-                        "displayName": "pcsx2x6-v0.3.5-macos-Qt.tar.xz",
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.4/pcsx2x6-v0.3.4-macos-Qt.tar.xz",
+                        "displayName": "pcsx2x6-v0.3.4-macos-Qt.tar.xz",
                         "additionalTags": [
                             "Qt"
                         ],
                         "downloadCount": 0,
-                        "size": 25744936
+                        "size": 25744288
                     }
                 ],
                 "Windows": [
                     {
-                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.5/pcsx2x6-v0.3.5-windows-x64-Qt-symbols.7z",
-                        "displayName": "pcsx2x6-v0.3.5-windows-x64-Qt-symbols.7z",
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.4/pcsx2x6-v0.3.4-windows-x64-Qt-symbols.7z",
+                        "displayName": "pcsx2x6-v0.3.4-windows-x64-Qt-symbols.7z",
                         "additionalTags": [
                             "x64",
                             "Qt",
                             "symbols"
                         ],
                         "downloadCount": 0,
-                        "size": 21416825
+                        "size": 21418465
                     },
                     {
-                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.5/pcsx2x6-v0.3.5-windows-x64-Qt.7z",
-                        "displayName": "pcsx2x6-v0.3.5-windows-x64-Qt.7z",
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.3.4/pcsx2x6-v0.3.4-windows-x64-Qt.7z",
+                        "displayName": "pcsx2x6-v0.3.4-windows-x64-Qt.7z",
                         "additionalTags": [
                             "x64",
                             "Qt"
                         ],
                         "downloadCount": 0,
-                        "size": 27094619
+                        "size": 27092980
                     }
                 ]
             },
             "type": 2,
             "prerelease": true,
-            "createdAt": "2026-12-20T16:47:40Z",
-            "publishedAt": "2026-12-20T17:00:22Z"
+            "createdAt": "2026-12-20T16:46:33Z",
+            "publishedAt": "2026-12-20T17:00:46Z"
         }
     ],
     "pageInfo": {
