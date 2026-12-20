@@ -19,7 +19,11 @@ extern wchar_t ShiftJIS_ConvertChar(const u8* input, int& used);
 static constexpr int CELL = 24; // print grid cell, px
 static constexpr int GLYPH = 24; // user glyph size, px
 static constexpr int FONT_SIZE = 24; // px
-static constexpr int VERTICAL_CARD_OFF = 4; // extra line gap on a vertical card
+// Extra gaps on a vertical card, per offset step and per carriage return. A return was +4
+// (YACardEmu); +8 makes the pitch 32 dots, which lands Cobra's and iM@S's text rows on the
+// fields their card art prints for them.
+static constexpr int OFFSET_GAP = 2;
+static constexpr int RETURN_GAP = 8;
 static constexpr u32 INK_RGB = ACCardFile::INK_RGB;
 
 // Line control bytes.
@@ -209,7 +213,7 @@ void SanwaPrinter::RenderLine(Font& font, const LineCmd& line)
 	int x = 0, y = 0, x_scale = 1, y_scale = 1, max_y = 0;
 	bool y_compensate = false;
 	if (line.offset > 1)
-		y += font.line_skip * line.offset + line.offset * (VERTICAL_CARD_OFF - 2);
+		y += font.line_skip * line.offset + line.offset * OFFSET_GAP;
 
 	std::vector<u8> text;
 	auto flush = [&]() {
@@ -238,7 +242,7 @@ void SanwaPrinter::RenderLine(Font& font, const LineCmd& line)
 		{
 			case CTL_RETURN:
 				flush();
-				y += font.line_skip * y_scale + VERTICAL_CARD_OFF;
+				y += font.line_skip * y_scale + RETURN_GAP;
 				x = 0;
 				x_scale = y_scale = 1;
 				y_compensate = false;
