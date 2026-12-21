@@ -338,6 +338,7 @@ void MainWindow::connectSignals()
 	connect(m_ui.actionAudioSettings, &QAction::triggered, [this]() { doSettings("Audio"); });
 	connect(m_ui.actionMemoryCardSettings, &QAction::triggered, [this]() { doSettings("Memory Cards"); });
 	connect(m_ui.actionDEV9Settings, &QAction::triggered, [this]() { doSettings("Network & HDD"); });
+	connect(m_ui.actionCardReaderSettings, &QAction::triggered, [this]() { doSettings("Card Reader"); });
 	connect(m_ui.actionFolderSettings, &QAction::triggered, [this]() { doSettings("Folders"); });
 	connect(m_ui.actionAchievementSettings, &QAction::triggered, [this]() { doSettings("Achievements"); });
 	connect(m_ui.actionControllerSettings, &QAction::triggered,
@@ -2973,13 +2974,17 @@ void MainWindow::doGameSettings(const char* category)
 	// prefer to use a game list entry, if we have one, that way the summary is populated
 	if (!s_current_disc_path.isEmpty() || !s_current_elf_override.isEmpty())
 	{
+		// Arcade boots through proverb.elf, so the path lookup would find that ELF instead of the game.
+		const bool arcade = s_current_disc_crc == 0 && !s_current_disc_serial.isEmpty() && !s_current_elf_override.isEmpty();
 		const QString& path = (s_current_elf_override.isEmpty() ? s_current_disc_path : s_current_elf_override);
 
 		std::optional<GameList::Entry> entry;
 
 		{
 			auto lock = GameList::GetLock();
-			const GameList::Entry* entry_ptr = GameList::GetEntryForPath(path.toUtf8().constData());
+			const GameList::Entry* entry_ptr = arcade ?
+				GameList::GetEntryBySerialAndCRC(s_current_disc_serial.toStdString(), s_current_disc_crc) :
+				GameList::GetEntryForPath(path.toUtf8().constData());
 			if (entry_ptr)
 				entry = *entry_ptr;
 		}
@@ -2987,7 +2992,7 @@ void MainWindow::doGameSettings(const char* category)
 		if (entry.has_value())
 		{
 			SettingsWindow::openGamePropertiesDialog(
-				&*entry, entry->title, entry->serial, entry->crc, !s_current_elf_override.isEmpty(), category);
+				&*entry, entry->title, entry->serial, entry->crc, entry->type == GameList::EntryType::ELF, category);
 			return;
 		}
 	}

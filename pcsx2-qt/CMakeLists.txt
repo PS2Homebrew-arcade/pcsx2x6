@@ -60,6 +60,8 @@ target_sources(pcsx2-qt PRIVATE
 	Settings/AdvancedSettingsWidget.h
 	Settings/AdvancedSettingsWidget.ui
 	Settings/AudioExpansionSettingsDialog.ui
+	Settings/AudioLatencySlider.cpp
+	Settings/AudioLatencySlider.h
 	Settings/AudioSettingsWidget.cpp
 	Settings/AudioSettingsWidget.h
 	Settings/AudioSettingsWidget.ui
@@ -67,6 +69,10 @@ target_sources(pcsx2-qt PRIVATE
 	Settings/BIOSSettingsWidget.cpp
 	Settings/BIOSSettingsWidget.h
 	Settings/BIOSSettingsWidget.ui
+	Settings/CardReaderCardsTab.ui
+	Settings/CardReaderConfigTab.ui
+	Settings/CardReaderSettingsWidget.cpp
+	Settings/CardReaderSettingsWidget.h
 	Settings/ControllerBindingWidget_DualShock2.ui
 	Settings/ControllerBindingWidget_Guitar.ui
 	Settings/ControllerBindingWidget_Popn.ui

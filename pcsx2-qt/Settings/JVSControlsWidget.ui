@@ -21,9 +21,22 @@
       </property>
       <layout class="QVBoxLayout" name="scrollLayout">
 
-       <!-- View selector: Bindings / Settings (mirrors the Controller tab's header) -->
+       <!-- View selector: System / Bindings / Settings / Macros (mirrors the Controller tab's header) -->
        <item>
         <layout class="QHBoxLayout" name="viewSelectorRow">
+         <item>
+          <widget class="QToolButton" name="viewSystem">
+           <property name="text"><string>System</string></property>
+           <property name="icon">
+            <iconset theme="chip-line"><normaloff>.</normaloff>.</iconset>
+           </property>
+           <property name="toolTip"><string>DIP switches, system buttons and settings shared by every JVS Mode.</string></property>
+           <property name="checkable"><bool>true</bool></property>
+           <property name="autoExclusive"><bool>true</bool></property>
+           <property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property>
+           <property name="autoRaise"><bool>true</bool></property>
+          </widget>
+         </item>
          <item>
           <widget class="QToolButton" name="viewBindings">
            <property name="text"><string>Bindings</string></property>
@@ -70,9 +83,98 @@
         </layout>
        </item>
 
-       <!-- Outer view stack: [0] Bindings (hardware + per-mode pages), [1] Settings -->
+       <!-- Outer view stack: [0] System (shared by every JVS Mode), [1] Bindings (hardware + per-mode pages), [2] Settings, [3] Macros -->
        <item>
         <widget class="QStackedWidget" name="viewStack">
+         <widget class="QWidget" name="systemPage">
+          <layout class="QVBoxLayout" name="systemPageLayout">
+           <property name="leftMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <item>
+            <layout class="QHBoxLayout" name="middleRow">
+             <item>
+              <widget class="QGroupBox" name="dipSwitchGroup">
+               <property name="title"><string>DIP Switches</string></property>
+               <layout class="QGridLayout" name="dipSwitchLayout" columnstretch="1,0">
+                <item row="0" column="0">
+                 <widget class="QCheckBox" name="testMode">
+                  <property name="text"><string>Test Mode</string></property>
+                  <property name="toolTip"><string>Enter the machine's diagnostic test menu</string></property>
+                 </widget>
+                </item>
+                <item row="0" column="1">
+                 <widget class="InputBindingWidget" name="toggleTestMode">
+                  <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
+                  <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
+                  <property name="text"><string/></property>
+                 </widget>
+                </item>
+                <item row="1" column="0">
+                 <widget class="QCheckBox" name="videoVoltage">
+                  <property name="text"><string>Video Voltage</string></property>
+                  <property name="toolTip"><string>Video output voltage level (3.3V when ON, 5V when OFF)</string></property>
+                 </widget>
+                </item>
+                <item row="1" column="1">
+                 <widget class="InputBindingWidget" name="toggleVideoVoltage">
+                  <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
+                  <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
+                  <property name="text"><string/></property>
+                 </widget>
+                </item>
+                <item row="2" column="0">
+                 <widget class="QCheckBox" name="monitorSyncFrequency">
+                  <property name="text"><string>Monitor Sync Frequency</string></property>
+                  <property name="toolTip"><string>Monitor sync frequency (31kHz when ON, 15kHz when OFF)</string></property>
+                 </widget>
+                </item>
+                <item row="2" column="1">
+                 <widget class="InputBindingWidget" name="toggleMonitorSyncFrequency">
+                  <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
+                  <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
+                  <property name="text"><string/></property>
+                 </widget>
+                </item>
+                <item row="3" column="0">
+                 <widget class="QCheckBox" name="videoSyncSplit">
+                  <property name="text"><string>Video Sync Split</string></property>
+                  <property name="toolTip"><string>Video sync signal mode (separate H/V sync when ON, composite sync when OFF)</string></property>
+                 </widget>
+                </item>
+                <item row="3" column="1">
+                 <widget class="InputBindingWidget" name="toggleVideoSyncSplit">
+                  <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
+                  <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
+                  <property name="text"><string/></property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <widget class="QGroupBox" name="systemButtonsGroup">
+               <property name="title"><string>System Buttons</string></property>
+               <layout class="QGridLayout" name="systemButtonsLayout" columnstretch="1,0">
+               </layout>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QGroupBox" name="systemSettingsGroup">
+             <property name="title"><string>System Settings</string></property>
+             <layout class="QGridLayout" name="systemSettingsLayout" columnstretch="1,0">
+              <item row="0" column="0" colspan="2">
+               <widget class="QCheckBox" name="suppressDaemon">
+                <property name="text"><string>Suppress DAEMON security thread</string></property>
+                <property name="toolTip"><string>Avoids dongle I/O errors by suppressing the DAEMON driver security dongle check routine</string></property>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+           </item>
+          </layout>
+         </widget>
          <widget class="QWidget" name="bindingsView">
           <layout class="QVBoxLayout" name="bindingsViewLayout">
            <property name="leftMargin"><number>0</number></property>
@@ -143,95 +245,6 @@
            <!-- Per-mode input pages -->
            <item>
             <widget class="QStackedWidget" name="pageStack">
-             <widget class="QWidget" name="systemPage">
-              <layout class="QVBoxLayout" name="systemPageLayout">
-               <property name="leftMargin"><number>0</number></property>
-               <property name="rightMargin"><number>0</number></property>
-               <item>
-                <layout class="QHBoxLayout" name="middleRow">
-                 <item>
-                  <widget class="QGroupBox" name="dipSwitchGroup">
-                   <property name="title"><string>DIP Switches</string></property>
-                   <layout class="QGridLayout" name="dipSwitchLayout" columnstretch="1,0">
-                    <item row="0" column="0">
-                     <widget class="QCheckBox" name="testMode">
-                      <property name="text"><string>Test Mode</string></property>
-                      <property name="toolTip"><string>Enter the machine's diagnostic test menu</string></property>
-                     </widget>
-                    </item>
-                    <item row="0" column="1">
-                     <widget class="InputBindingWidget" name="toggleTestMode">
-                      <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
-                      <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
-                      <property name="text"><string/></property>
-                     </widget>
-                    </item>
-                    <item row="1" column="0">
-                     <widget class="QCheckBox" name="videoVoltage">
-                      <property name="text"><string>Video Voltage</string></property>
-                      <property name="toolTip"><string>Video output voltage level (3.3V when ON, 5V when OFF)</string></property>
-                     </widget>
-                    </item>
-                    <item row="1" column="1">
-                     <widget class="InputBindingWidget" name="toggleVideoVoltage">
-                      <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
-                      <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
-                      <property name="text"><string/></property>
-                     </widget>
-                    </item>
-                    <item row="2" column="0">
-                     <widget class="QCheckBox" name="monitorSyncFrequency">
-                      <property name="text"><string>Monitor Sync Frequency</string></property>
-                      <property name="toolTip"><string>Monitor sync frequency (31kHz when ON, 15kHz when OFF)</string></property>
-                     </widget>
-                    </item>
-                    <item row="2" column="1">
-                     <widget class="InputBindingWidget" name="toggleMonitorSyncFrequency">
-                      <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
-                      <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
-                      <property name="text"><string/></property>
-                     </widget>
-                    </item>
-                    <item row="3" column="0">
-                     <widget class="QCheckBox" name="videoSyncSplit">
-                      <property name="text"><string>Video Sync Split</string></property>
-                      <property name="toolTip"><string>Video sync signal mode (separate H/V sync when ON, composite sync when OFF)</string></property>
-                     </widget>
-                    </item>
-                    <item row="3" column="1">
-                     <widget class="InputBindingWidget" name="toggleVideoSyncSplit">
-                      <property name="minimumSize"><size><width>225</width><height>0</height></size></property>
-                      <property name="maximumSize"><size><width>225</width><height>16777215</height></size></property>
-                      <property name="text"><string/></property>
-                     </widget>
-                    </item>
-                   </layout>
-                  </widget>
-                 </item>
-                 <item>
-                  <widget class="QGroupBox" name="systemButtonsGroup">
-                   <property name="title"><string>System Buttons</string></property>
-                   <layout class="QGridLayout" name="systemButtonsLayout" columnstretch="1,0">
-                   </layout>
-                  </widget>
-                 </item>
-                </layout>
-               </item>
-               <item>
-                <widget class="QGroupBox" name="systemSettingsGroup">
-                 <property name="title"><string>System Settings</string></property>
-                 <layout class="QGridLayout" name="systemSettingsLayout" columnstretch="1,0">
-                  <item row="0" column="0" colspan="2">
-                   <widget class="QCheckBox" name="suppressDaemon">
-                    <property name="text"><string>Suppress DAEMON security thread</string></property>
-                    <property name="toolTip"><string>Avoids dongle I/O errors by suppressing the DAEMON driver security dongle check routine</string></property>
-                   </widget>
-                  </item>
-                 </layout>
-                </widget>
-               </item>
-              </layout>
-             </widget>
              <widget class="QWidget" name="fightingPage">
               <layout class="QVBoxLayout" name="fightingPageLayout">
                <property name="leftMargin"><number>0</number></property>
@@ -319,6 +332,7 @@
   </customwidget>
  </customwidgets>
  <tabstops>
+  <tabstop>viewSystem</tabstop>
   <tabstop>viewBindings</tabstop>
   <tabstop>viewSettings</tabstop>
   <tabstop>viewMacros</tabstop>

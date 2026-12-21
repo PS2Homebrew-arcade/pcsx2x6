@@ -45,6 +45,7 @@ protected:
 	void addPageHeader(QWidget* header, bool custom_margins = false);
 	QWidget* addTab(QString name, QWidget* contents, bool custom_margins = false);
 	void setTabVisible(QWidget* tab, bool is_visible, QWidget* switch_to = nullptr);
+	void setTabTitle(QWidget* tab, const QString& name);
 
 	// Rearrange the checkboxes in a group so that there aren't any gaps. To be
 	// used if checkboxes have been hidden programmatically.

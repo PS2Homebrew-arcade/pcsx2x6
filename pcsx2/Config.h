@@ -250,6 +250,15 @@ enum class GSBezelFitMode : u8
 	MaxCount
 };
 
+// Where an arcade card reader's UART bytes go (DEV9/ACCardReader.h).
+enum class ArcadeCardBackend : u8
+{
+	Native, // reader emulated inside PCSX2x6
+	External, // bytes passed through a pipe to an external reader program
+	Disabled, // no reader on the UART
+	MaxCount
+};
+
 enum class MemoryCardType
 {
 	Empty,
@@ -978,12 +987,7 @@ struct Pcsx2Config
 
 	struct SPU2Options
 	{
-		enum class SPU2SyncMode : u8
-		{
-			Disabled,
-			TimeStretch,
-			Count
-		};
+		using SPU2SyncMode = AudioSynchronizationMode;
 
 		static constexpr s32 MAX_VOLUME = 200;
 		static constexpr AudioBackend DEFAULT_BACKEND = AudioBackend::Cubeb;
@@ -1025,8 +1029,6 @@ struct Pcsx2Config
 		SPU2Options();
 
 		void LoadSave(SettingsWrapper& wrap);
-
-		bool IsTimeStretchEnabled() const { return (SyncMode == SPU2SyncMode::TimeStretch); }
 
 		bool operator==(const SPU2Options& right) const;
 		bool operator!=(const SPU2Options& right) const;
@@ -1364,6 +1366,13 @@ struct Pcsx2Config
 		bool UARTVerbose{false};
 		bool ACJVVerbose{false};
 		
+		ArcadeCardBackend CardReaderBackend = ArcadeCardBackend::Native;
+		std::string CardReaderPipe; // empty = the reader's default pipe
+		std::string CardReaderFolder; // root of the per-game card folders, empty = <data>/cards
+		bool CardReaderKeepOriginal{false}; // keep an old .bin card's original file in backups/ when it is converted
+
+		static const char* CardReaderBackendNames[];
+
 		void LoadSave(SettingsWrapper& wrap);
 
 		bool operator==(const ArcadeOptions& right) const;

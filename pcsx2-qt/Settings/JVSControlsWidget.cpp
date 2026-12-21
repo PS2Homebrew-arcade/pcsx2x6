@@ -19,7 +19,9 @@
 #include <QtCore/QEvent>
 #include <QtGui/QAction>
 #include <QtGui/QCursor>
+#include <QtGui/QKeyEvent>
 #include <QtGui/QShowEvent>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QBoxLayout>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
@@ -137,7 +139,6 @@ JVSControlsWidget::JVSControlsWidget(QWidget* parent, ControllerSettingsWindow* 
 		"Arcade", "SuppressDaemon", true);
 
 	// Item order MUST match the QStackedWidget page order in the .ui.
-	m_ui.pageSelector->addItem(tr("System"));
 	m_ui.pageSelector->addItem(tr("Fighting"));
 	m_ui.pageSelector->addItem(tr("Racing"));
 	m_ui.pageSelector->addItem(tr("Taiko Drum"));
@@ -148,9 +149,11 @@ JVSControlsWidget::JVSControlsWidget(QWidget* parent, ControllerSettingsWindow* 
 	connect(m_ui.pageSelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
 		m_ui.pageStack, &QStackedWidget::setCurrentIndex);
 
-	connect(m_ui.viewBindings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(0); });
-	connect(m_ui.viewSettings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(1); });
-	connect(m_ui.viewMacros, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(2); });
+	connect(m_ui.viewSystem, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(0); });
+	connect(m_ui.viewBindings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(1); });
+	connect(m_ui.viewSettings, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(2); });
+	connect(m_ui.viewMacros, &QToolButton::clicked, this, [this]() { m_ui.viewStack->setCurrentIndex(3); });
+	m_ui.viewStack->setCurrentIndex(1); // Bindings is checked in the .ui
 
 	connect(g_emu_thread, &EmuThread::onInputDevicesEnumerated, this,
 		[this](const QList<QPair<QString, QString>>&) { refreshAimDevices(); });
@@ -322,17 +325,17 @@ void JVSControlsWidget::autoPickInputPage()
 		return;
 	m_autoPickedGameId = gameid;
 	// Page index in the combo/stack (must match the addItem order above).
-	int page = 0;
+	int page;
 	switch (ACJV::GetMode())
 	{
-		case JVS_MODE::FIGHTING:  page = 1; break;
-		case JVS_MODE::DRIVE:     page = 2; break;
-		case JVS_MODE::DRUM:      page = 3; break;
-		case JVS_MODE::TWINSTICK: page = 4; break;
-		case JVS_MODE::LIGHTGUN:  page = 5; break;
-		case JVS_MODE::STANDARD:  page = 6; break;
-		case JVS_MODE::TOUCH:     page = 7; break;
-		default:                  page = 0; break;
+		case JVS_MODE::FIGHTING:  page = 0; break;
+		case JVS_MODE::DRIVE:     page = 1; break;
+		case JVS_MODE::DRUM:      page = 2; break;
+		case JVS_MODE::TWINSTICK: page = 3; break;
+		case JVS_MODE::LIGHTGUN:  page = 4; break;
+		case JVS_MODE::STANDARD:  page = 5; break;
+		case JVS_MODE::TOUCH:     page = 6; break;
+		default:                  return; // no game / unknown mode: keep the current page
 	}
 	m_ui.pageSelector->setCurrentIndex(page);
 }
@@ -674,7 +677,7 @@ static void populateAimCombo(QComboBox* combo, ControllerSettingsWindow* dialog,
 		if (dev.first == QLatin1String("Mouse") || dev.first == QLatin1String("Keyboard"))
 			continue;
 		// Raw mice are already listed above with their pointer slot.
-		if (dev.first.startsWith(QLatin1String("RawMouse-")))
+		if (dev.first.startsWith(QLatin1String("RawMouse-")) || dev.first.startsWith(QLatin1String("EvdevMouse-")))
 			continue;
 		combo->addItem(JVSControlsWidget::tr("%1 (Stick)").arg(dev.second), dev.first);
 	}
@@ -767,15 +770,21 @@ void JVSControlsWidget::buildLightgunPage()
 		g_emu_thread->enumerateInputDevices(); // queued after the re-scan; onInputDevicesEnumerated repopulates the combos
 	});
 	ag->addWidget(refreshBtn, 1, 3);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 	m_rawInputStatus = new QLabel(aimGroup);
 	ag->addWidget(m_rawInputStatus, 2, 0, 1, 4);
 #endif
 	refreshAimDevices();
 	ag->setColumnStretch(0, 1);
+	QGroupBox* cabinet = new QGroupBox(tr("Cabinet settings"), this);
+	QVBoxLayout* cl = new QVBoxLayout(cabinet);
+	QCheckBox* link2p = new QCheckBox(tr("Link as 2P (right side)"), cabinet);
+	ControllerSettingWidgetBinder::BindWidgetToInputProfileBool(sif, link2p, ACJV::CONFIG_SECTION, "LightgunLinkAs2P", false);
+	cl->addWidget(link2p);
+	cl->addStretch(1);
 	QHBoxLayout* top = new QHBoxLayout();
 	top->addWidget(aimGroup, 1);
-	top->addStretch(1);
+	top->addWidget(cabinet, 1);
 	m_ui.lightgunPageLayout->addLayout(top);
 
 	QGroupBox* group = new QGroupBox(tr("Light gun buttons"), this);
@@ -926,10 +935,75 @@ void JVSControlsWidget::buildTouchPage()
 	m_ui.touchPageLayout->addStretch(1);
 }
 
+namespace
+{
+// Community easter egg: press 3 three times on the Standard page to light up "Button 3".
+class Button3Egg final : public QObject
+{
+public:
+	Button3Egg(QLabel* label, QWidget* page)
+		: QObject(label)
+		, m_label(label)
+		, m_page(page)
+	{
+		qApp->installEventFilter(this);
+	}
+
+protected:
+	bool eventFilter(QObject*, QEvent* event) override
+	{
+		if (event->type() != QEvent::KeyPress)
+			return false;
+		const QKeyEvent* ke = static_cast<QKeyEvent*>(event);
+		// An app-level filter sees the same key event once per widget it propagates through.
+		if (ke->key() != Qt::Key_3 || ke->isAutoRepeat() || ke->timestamp() == m_last_press ||
+			m_timer != 0 || !m_page->isVisible())
+			return false;
+		m_presses = (ke->timestamp() - m_last_press > 1200) ? 1 : m_presses + 1;
+		m_last_press = ke->timestamp();
+		if (m_presses == 3)
+			m_timer = startTimer(50);
+		return false;
+	}
+
+	void timerEvent(QTimerEvent*) override
+	{
+		if (!m_page->isVisible())
+		{
+			killTimer(m_timer);
+			m_timer = 0;
+			m_presses = 0;
+			m_label->setStyleSheet(QString());
+			return;
+		}
+		m_hue = (m_hue + 10) % 360;
+		m_label->setStyleSheet(
+			QStringLiteral("color: %1; font-weight: bold;").arg(QColor::fromHsv(m_hue, 255, 255).name()));
+	}
+
+private:
+	QLabel* m_label;
+	QWidget* m_page;
+	quint64 m_last_press = 0;
+	int m_presses = 0;
+	int m_timer = 0;
+	int m_hue = 0;
+};
+} // namespace
+
 void JVSControlsWidget::buildStandardPage()
 {
 	buildJvsLayoutPage(this, m_dialog->getProfileSettingsInterface(), m_dialog,
 		m_ui.standardPageLayout, ACJV::GetStandardLayouts());
+
+	for (QLabel* label : m_ui.standardPage->findChildren<QLabel*>())
+	{
+		if (label->text() == QStringLiteral("Button 3"))
+		{
+			new Button3Egg(label, m_ui.standardPage);
+			return;
+		}
+	}
 }
 
 // (Re)fill the lightgun Aim Device combos; devices enumerate asynchronously, so this reruns on show.
@@ -950,9 +1024,14 @@ void JVSControlsWidget::refreshAimDevices()
 	}
 	if (m_rawInputStatus)
 	{
+#ifdef _WIN32
+		const QString label = tr("Raw Input:");
+#else
+		const QString label = tr("Evdev:");
+#endif
 		m_rawInputStatus->setText(InputManager::IsUsingRawInput()
-			? QStringLiteral("%1 <b><span style='color:#2ecc71;'>ON</span></b>").arg(tr("Raw Input:"))
-			: QStringLiteral("%1 <b>OFF</b>").arg(tr("Raw Input:")));
+			? QStringLiteral("%1 <b><span style='color:#2ecc71;'>ON</span></b>").arg(label)
+			: QStringLiteral("%1 <b>OFF</b>").arg(label));
 	}
 }
 

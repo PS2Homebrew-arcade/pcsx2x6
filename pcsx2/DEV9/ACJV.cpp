@@ -2,6 +2,7 @@
 #include "ACMACROS.h"
 #include "ACJV.h"
 #include "ACUART.h"
+#include "ACCardReader.h"
 #include "Config.h"
 #include "Host.h"
 #include "Input/InputManager.h"
@@ -70,6 +71,7 @@ static bool s_suppress_daemon = true;
 static std::atomic<bool> s_sinden_border_enabled{false};
 static std::atomic<int> s_sinden_border_mode{0};
 static std::atomic<int> s_sinden_border_thickness{10};
+static std::atomic<bool> s_lightgun_link_2p{false};
 static std::string s_gameid;
 
 std::span<const ACJV::DIPSwitchInfo> ACJV::GetDIPSwitches()
@@ -248,6 +250,7 @@ void ACJV::LoadConfig(const SettingsInterface& si)
 	s_sinden_border_enabled = si.GetBoolValue(CONFIG_SECTION, "SindenBorderEnabled", false);
 	s_sinden_border_mode = si.GetIntValue(CONFIG_SECTION, "SindenBorderMode", 0);
 	s_sinden_border_thickness = si.GetIntValue(CONFIG_SECTION, "SindenBorderThickness", 10);
+	s_lightgun_link_2p = si.GetBoolValue(CONFIG_SECTION, "LightgunLinkAs2P", false);
 }
 
 void ACJV::CopyConfiguration(SettingsInterface* dest_si, const SettingsInterface& src_si, bool copy_settings, bool copy_bindings)
@@ -264,6 +267,7 @@ void ACJV::CopyConfiguration(SettingsInterface* dest_si, const SettingsInterface
 		dest_si->CopyFloatValue(src_si, CONFIG_SECTION, "AnalogSensitivity");
 		dest_si->CopyFloatValue(src_si, CONFIG_SECTION, "TriggerDeadzone");
 		dest_si->CopyBoolValue(src_si, CONFIG_SECTION, "InvertSteering");
+		dest_si->CopyBoolValue(src_si, CONFIG_SECTION, "LightgunLinkAs2P");
 	}
 
 	if (copy_bindings)
@@ -357,6 +361,32 @@ void ACJV::Write16(u32 addr, u16 val) {
 u16 ACJV::coin[2] = {0, 0};
 static u16 m_jvsSystemButtonState = 0;
 static u16 m_jvsButtonState[JVS_PLAYER_COUNT] = {};
+
+// Motorized card shutter (cabinets whose reader table row sets `shutter`), wired to the FCB board:
+// motor on general-purpose output byte 0 bit 4, three cam sensors on P1 switch byte 0:
+// bit 3 (A, must rise within 600 polls), bit 0 (B, "CS") and bit 2 (C), both within 3600 polls
+// (Zennou Training namcoV290RW*, 0x154aa0). The motor turns a cam; each sensor sees one window.
+// B's window overlaps C's: THE IDOLM@STER (IDLLOAD shutter task 0x36e548, position table 0x4e73f8) stops
+// the cam just after C rises and ejects a card only there, where it reads B and C both high
+// (position 0). Over one turn: A, nothing, B, B+C, C, nothing.
+static bool s_shutter = false;
+static u8 s_shutter_motor = 0;
+static u32 s_shutter_phase = 0;
+static constexpr u32 SHUTTER_TURN = 120; // polls per cam turn (~2 s); the real timing is unknown
+static u8 ShutterSensors()
+{
+	if (s_shutter_motor & 0x10)
+		s_shutter_phase = (s_shutter_phase + 1) % SHUTTER_TURN;
+	const u32 p = s_shutter_phase;
+	u8 sensors = 0;
+	if (p < 30)
+		sensors |= 0x08; // A
+	if (p >= 40 && p < 90)
+		sensors |= 0x01; // B
+	if (p >= 60 && p < 100)
+		sensors |= 0x04; // C
+	return sensors;
+}
 static u8 m_testButtonState = 0;
 static u16 m_jvsScreenPosX[JVS_PLAYER_COUNT] = {};
 static u16 m_jvsScreenPosY[JVS_PLAYER_COUNT] = {};
@@ -371,14 +401,15 @@ static float m_wheelGas    = 0.0f; // right trigger (R2)
 static float m_wheelBrake  = 0.0f; // left trigger  (L2)
 
 // Per-game JVS button mapping for lightgun games, keyed by NM game ID (see issue #9).
-// Field order: pedal, sensor, sensor_active_high, p1_start, p2_start, p1_trigger, p2_trigger, board
+// Field order: pedal, sensor, sensor_active_high, p1_start, p2_start, p1_trigger, p2_trigger, board, link_2p
 // Each button value is a JVS bit from JVSButton enum. 0 = not used for this game.
+// link_2p: "LINK AS" cabinet side switch bit the game polls (TC3 reads Push3 as MIU-I/O, TC4 reads Push4).
 static const GunMapping s_default_gun_mapping = {JVS_BTN_3, JVS_BTN_RIGHT, false, 0, 0, JVS_BTN_2, 0, GunBoardModel::Classic};
 static const std::map<std::string, GunMapping> s_gun_mappings = {
 	{"NM00003", {0,            0x200,         true,  JVS_BTN_3,  JVS_BTN_6, JVS_BTN_2,    JVS_BTN_5, GunBoardModel::CameraVN}},      // Vampire Night
-	{"NM00012", {JVS_BTN_6,    0,             false, 0,          0,          JVS_BTN_2,    0,         GunBoardModel::TwoTierTC3}},     // Time Crisis 3
+	{"NM00012", {JVS_BTN_6,    0,             false, 0,          0,          JVS_BTN_2,    0,         GunBoardModel::TwoTierTC3, JVS_BTN_3}},    // Time Crisis 3
 	{"NM00021", {JVS_BTN_3,    JVS_BTN_RIGHT, false, 0,          0,          JVS_BTN_LEFT, 0,         GunBoardModel::Classic}},       // Cobra The Arcade
-	{"NM00032", {JVS_BTN_3,    JVS_BTN_RIGHT, false, 0,          0,          JVS_BTN_LEFT, 0,         GunBoardModel::SideSwitchTC4}}, // Time Crisis 4
+	{"NM00032", {JVS_BTN_3,    JVS_BTN_RIGHT, false, 0,          0,          JVS_BTN_LEFT, 0,         GunBoardModel::SideSwitchTC4, JVS_BTN_4}}, // Time Crisis 4
 };
 static const GunMapping* m_gunMapping = &s_default_gun_mapping;
 
@@ -612,7 +643,11 @@ void ACJV::SetGameId(const std::string& gameid)
 {
 	s_gameid = gameid;
 	// Clean slate: zero all input state on game switch within the emulator
-	ACUART::ResetBg3State(); // re-arm the BG3 acuart HANDLE handshake so a game RESET boots cleanly (no HANDLE ERROR)
+	ACUART::SetupGameHandler(gameid);
+	const ACCardReader::ReaderInfo* reader = ACCardReader::GetReaderInfo(gameid);
+	s_shutter = reader && reader->shutter;
+	s_shutter_motor = 0;
+	s_shutter_phase = 0;
 	ACJV::coin[0] = 0;
 	ACJV::coin[1] = 0;
 	m_jvsButtonState[0] = 0;
@@ -1001,6 +1036,17 @@ void do_jvs_packet(const u8* input, u8* output) {
 				(*output++) = 0x01; //channels
 
 				(*dstSize) += 4;
+
+				//GPIO for the card shutter motor
+				if (s_shutter)
+				{
+					(*output++) = 0x12; //GPIO output
+					(*output++) = 0x08; //slot(?) count
+					(*output++) = 0x00;
+					(*output++) = 0x00;
+
+					(*dstSize) += 4;
+				}
 			}
 			(*output++) = 0x00; //End of features
 
@@ -1035,7 +1081,11 @@ void do_jvs_packet(const u8* input, u8* output) {
 			(*output++) = m_testButtonState|(s_dip_switch_state & TESTMODE);
 			//(*output++) = (m_jvsSystemButtonState == 0x03) ? 0x80 : 0;  //Test
 
-			const u16 p1btn = m_jvsButtonState[0] | m_jvsMacroButtonState[0];
+			u16 p1btn = m_jvsButtonState[0] | m_jvsMacroButtonState[0];
+			if (s_lightgun_link_2p)
+				p1btn |= m_gunMapping->link_2p; // test menu reads it as LINK AS : 2 (RIGHT)
+			if (s_shutter)
+				p1btn = (p1btn & ~0x0D) | ShutterSensors();
 			(*output++) = static_cast<u8>(p1btn);      //Player 1
 			(*output++) = static_cast<u8>(p1btn >> 8); //Player 1
 			(*dstSize) += 4;
@@ -1237,6 +1287,7 @@ void do_jvs_packet(const u8* input, u8* output) {
 				{
 					int p1Recoil = (gpvalue >= 0x50) ? 1 : 0;
 					(void)p1Recoil;
+					s_shutter_motor = gpvalue;
 				}
 			}
 

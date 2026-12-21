@@ -887,10 +887,25 @@
     <ClCompile Include="DEV9\ACATAPI.cpp">
       <Filter>System\Ps2\ACMMIO</Filter>
     </ClCompile>
+    <ClCompile Include="DEV9\ACCardReader.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
+    <ClCompile Include="DEV9\ACSanwaPrinter.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
+    <ClCompile Include="DEV9\ACCardFile.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
     <ClCompile Include="DEV9\ACJV.cpp">
       <Filter>System\Ps2\ACMMIO</Filter>
     </ClCompile>
+    <ClCompile Include="DEV9\ACMnFlash.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
     <ClCompile Include="DEV9\ACUART.cpp">
+      <Filter>System\Ps2\ACMMIO</Filter>
+    </ClCompile>
+    <ClCompile Include="DEV9\ACUART_GLUE.cpp">
       <Filter>System\Ps2\ACMMIO</Filter>
     </ClCompile>
     <ClCompile Include="DEV9\ACCORE.cpp">
@@ -1444,6 +1459,12 @@
       <Filter>System\Ps2\USB\usb-eyetoy</Filter>
     </ClCompile>
     <ClCompile Include="Host\AudioStream.cpp">
+      <Filter>Misc\Host</Filter>
+    </ClCompile>
+    <ClCompile Include="Host\AudioRateController.cpp">
+      <Filter>Misc\Host</Filter>
+    </ClCompile>
+    <ClCompile Include="Host\AudioRateResampler.cpp">
       <Filter>Misc\Host</Filter>
     </ClCompile>
     <ClCompile Include="Host\SDLAudioStream.cpp">
@@ -2411,6 +2432,12 @@
       <Filter>System\Ps2\USB\usb-eyetoy</Filter>
     </ClInclude>
     <ClInclude Include="Host\AudioStream.h">
+      <Filter>Misc\Host</Filter>
+    </ClInclude>
+    <ClInclude Include="Host\AudioRateController.h">
+      <Filter>Misc\Host</Filter>
+    </ClInclude>
+    <ClInclude Include="Host\AudioRateResampler.h">
       <Filter>Misc\Host</Filter>
     </ClInclude>
     <ClInclude Include="Host\AudioStreamTypes.h">
