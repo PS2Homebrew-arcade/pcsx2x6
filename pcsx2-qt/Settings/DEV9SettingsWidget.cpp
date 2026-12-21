@@ -3,6 +3,7 @@
 
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QFileDialog>
+#include <QtWidgets/QFormLayout>
 #include <algorithm>
 
 #include "common/FileSystem.h"
@@ -190,6 +191,39 @@ DEV9SettingsWidget::DEV9SettingsWidget(SettingsWindow* settings_dialog, QWidget*
 	SettingWidgetBinder::SettingAccessor<QSpinBox>::connectValueChanged(m_ui.hddSizeSpinBox, [&]() { onHddSizeAccessorSpin(); });
 
 	connect(m_ui.hddCreate, &QPushButton::clicked, this, &DEV9SettingsWidget::onHddCreateClicked);
+
+	//////////////////////////////////////////////////////////////////////////
+	// FireWire (i.LINK) over UDP, read by FireWire.cpp at boot
+	//////////////////////////////////////////////////////////////////////////
+
+	QGroupBox* ilink_box = new QGroupBox(tr("FireWire (i.LINK)"), this);
+	QFormLayout* ilink_form = new QFormLayout(ilink_box);
+	QCheckBox* ilink_enabled = new QCheckBox(tr("Link with other PCSX2x6 instances"), ilink_box);
+	QSpinBox* ilink_port = new QSpinBox(ilink_box);
+	ilink_port->setRange(1, 65535);
+	QLineEdit* ilink_peers = new QLineEdit(ilink_box);
+	ilink_peers->setPlaceholderText(QStringLiteral("192.168.1.20:24800, 192.168.1.21:24800"));
+	QCheckBox* ilink_root = new QCheckBox(tr("Force bus root"), ilink_box);
+	ilink_enabled->setToolTip(tr("Takes effect on the next boot. Each linked machine needs its own memory card folder (dongle)."));
+	ilink_peers->setToolTip(tr("The other machines' address:port, separated by commas."));
+	ilink_root->setToolTip(tr("Make this machine the bus root. Some games need this to be enabled on the tower."));
+	ilink_form->addRow(ilink_enabled);
+	ilink_form->addRow(tr("UDP port:"), ilink_port);
+	ilink_form->addRow(tr("Peers:"), ilink_peers);
+	ilink_form->addRow(ilink_root);
+	m_ui.verticalLayout->insertWidget(m_ui.verticalLayout->count() - 1, ilink_box); // above the bottom spacer
+
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, ilink_enabled, "iLink", "Enabled", false);
+	SettingWidgetBinder::BindWidgetToIntSetting(sif, ilink_port, "iLink", "Port", 24800);
+	SettingWidgetBinder::BindWidgetToStringSetting(sif, ilink_peers, "iLink", "Peers");
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, ilink_root, "iLink", "Root", false);
+	const auto ilink_update = [ilink_enabled, ilink_port, ilink_peers, ilink_root](Qt::CheckState state) {
+		const bool on = state == Qt::PartiallyChecked ? Host::GetBaseBoolSettingValue("iLink", "Enabled", false) : state == Qt::Checked;
+		for (QWidget* w : {static_cast<QWidget*>(ilink_port), static_cast<QWidget*>(ilink_peers), static_cast<QWidget*>(ilink_root)})
+			w->setEnabled(on);
+	};
+	connect(ilink_enabled, &QCheckBox::checkStateChanged, this, ilink_update);
+	ilink_update(ilink_enabled->checkState());
 }
 
 void DEV9SettingsWidget::onEthEnabledChanged(Qt::CheckState state)

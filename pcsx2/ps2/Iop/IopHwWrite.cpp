@@ -5,7 +5,7 @@
 #include "Sif.h"
 #include "SIO/Sio2.h"
 #include "SIO/Sio0.h"
-#include "FW.h"
+#include "FireWire.h"
 #include "CDVD/Ps1CD.h"
 #include "SPU2/spu2.h"
 #include "DEV9/DEV9.h"
@@ -429,6 +429,13 @@ static __fi void _HwWrite_16or32_Page1( u32 addr, T val )
 			mcase(0x1f801558):	// DMA12 CHCR -- SIO2 OUT
 				psxHu(addr) = val;
 				DmaExec2(12);
+			break;
+
+			mcase(HWx_DMA13_CHCR):	// DMA13 CHCR -- i.LINK FDMA0 (PHT0 transmit)
+			mcase(HWx_DMA14_CHCR):	// DMA14 CHCR -- i.LINK FDMA1
+			mcase(HWx_DMA15_CHCR):	// DMA15 CHCR -- i.LINK FDMA2 (PHT1 receive)
+				psxHu(addr) = val;
+				FWdmaChcrWrite((addr - HWx_DMA13_CHCR) / 0x20);
 			break;
 
 			// ------------------------------------------------------------------------

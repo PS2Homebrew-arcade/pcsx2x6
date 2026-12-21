@@ -27,6 +27,7 @@
 #include "SaveState.h"
 #include "StateWrapper.h"
 #include "USB/USB.h"
+#include "FireWire.h"
 #include "VMManager.h"
 #include "VUmicro.h"
 #include "ps2/BiosTools.h"
@@ -665,6 +666,17 @@ public:
 	bool IsRequired() const override { return false; }
 };
 
+class SavestateEntry_FW final : public BaseSavestateEntry
+{
+public:
+	~SavestateEntry_FW() override = default;
+
+	const char* GetFilename() const override { return "FW.bin"; }
+	bool FreezeIn(zip_file_t* zf) const override { return SysState_ComponentFreezeInNew(zf, "FW", &FWDoState); }
+	bool FreezeOut(SaveStateBase& writer) const override { return SysState_ComponentFreezeOutNew(writer, "FW", 256 * 1024, &FWDoState); }
+	bool IsRequired() const override { return false; }
+};
+
 class SavestateEntry_PAD final : public BaseSavestateEntry
 {
 public:
@@ -741,6 +753,7 @@ static const std::unique_ptr<BaseSavestateEntry> SavestateEntries[] = {
 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_VU1prog),
 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_SPU2),
 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_USB),
+	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_FW),
 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_PAD),
 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_GS),
 	std::unique_ptr<BaseSavestateEntry>(new SaveStateEntry_Achievements),

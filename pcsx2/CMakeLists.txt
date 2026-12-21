@@ -62,7 +62,7 @@ set(pcsx2Sources
 	Dmac.cpp
 	GameDatabase.cpp
 	Elfheader.cpp
-	FW.cpp
+	FireWire.cpp
 	FiFo.cpp
 	FPU.cpp
 	GameList.cpp
@@ -150,7 +150,7 @@ set(pcsx2Headers
 	Dmac.h
 	GameDatabase.h
 	Elfheader.h
-	FW.h
+	FireWire.h
 	GameList.h
 	Gif.h
 	Gif_Unit.h
