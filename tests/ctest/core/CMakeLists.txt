@@ -1,5 +1,8 @@
 add_pcsx2_test(core_test
 	patch_tests.cpp
+	namco_ic_card_tests.cpp
+	sanwa_crp_tests.cpp
+	card_file_tests.cpp
 	MockMemoryInterface.h
 	StubHost.cpp
 )
@@ -13,6 +16,9 @@ target_link_libraries(core_test PUBLIC
 	PCSX2
 	common
 )
+
+# Test data lives next to the sources; __FILE__ is relative on Ninja builds, so pass the absolute path.
+target_compile_definitions(core_test PRIVATE CORE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(DISABLE_ADVANCE_SIMD AND ARCH_X86)
 	if(WIN32)

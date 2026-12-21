@@ -116,11 +116,6 @@ protected:
 	void wheelEvent(QWheelEvent* event) override;
 
 private:
-	enum : u32
-	{
-		MAX_SETTINGS_WIDGETS = 14
-	};
-
 	void setupUi(const GameList::Entry* game);
 
 	void addWidget(QWidget* widget, QString title, QString icon, QString help_text);
@@ -149,7 +144,7 @@ private:
 	AdvancedSettingsWidget* m_advanced_settings = nullptr;
 	DebugSettingsWidget* m_debug_settings = nullptr;
 
-	std::array<QString, MAX_SETTINGS_WIDGETS> m_category_help_text;
+	QStringList m_category_help_text; // one per page
 
 	QObject* m_current_help_widget = nullptr;
 	QMap<QObject*, QString> m_widget_help_text_map;

@@ -176,6 +176,10 @@ if(WIN32)
 		$<${CONFIG_ANY_REL}:_ITERATOR_DEBUG_LEVEL=0>
 		_HAS_EXCEPTIONS=0
 	)
+	if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+		# Newer MSVC STLs (14.52+) reject older clang-cl versions (STL1000) 🥺; it still compiles fine.
+		add_compile_definitions(_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+	endif()
 	list(APPEND PCSX2_DEFS
 		_CRT_NONSTDC_NO_WARNINGS
 		_CRT_SECURE_NO_WARNINGS

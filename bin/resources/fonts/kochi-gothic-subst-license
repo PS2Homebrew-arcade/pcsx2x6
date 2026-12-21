@@ -1,0 +1,6 @@
+Kochi Gothic (kochi-gothic-subst.ttf), the "Kochi substitute" font by Yasuyuki Furukawa.
+
+Used by the native Sanwa card reader to print text onto cards (YACardEmu uses the same font).
+The font's own name table states: "Wada lab's font license (except NAGA10)".
+Its glyphs come from the Wada Laboratory (University of Tokyo) fonts and the NAGA10 bitmap
+font, both freely redistributable; it was distributed in Debian as ttf-kochi-gothic.

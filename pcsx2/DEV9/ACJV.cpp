@@ -2,9 +2,11 @@
 #include "ACMACROS.h"
 #include "ACJV.h"
 #include "ACUART.h"
+#include "ACCardReader.h"
 #include "Config.h"
 #include "Host.h"
 #include "Input/InputManager.h"
+#include "ImGui/ImGuiManager.h"
 #include "GS/GS.h"
 #include "common/SettingsInterface.h"
 #include <algorithm>
@@ -62,239 +64,14 @@ static constexpr const std::array<u16, ACJV::NUM_DIP_SWITCHES> s_dip_switch_mask
 	DIPS::VIDEO_SYNC_SPLIT,
 }};
 
-static constexpr const std::array<ACJV::DIPSwitchInfo, ACJV::NUM_DIP_SWITCHES> s_dip_switch_info = {{
-	{"TestMode", TRANSLATE_NOOP("JVS", "Test Mode"), "ToggleTestMode", false},
-	{"VideoVoltage", TRANSLATE_NOOP("JVS", "Video Voltage"), "ToggleVideoVoltage", true},
-	{"MonitorSyncFrequency", TRANSLATE_NOOP("JVS", "Monitor Sync Frequency"), "ToggleMonitorSyncFrequency", true},
-	{"VideoSyncSplit", TRANSLATE_NOOP("JVS", "Video Sync Split"), "ToggleVideoSyncSplit", true},
-}};
-
-static constexpr const std::array<InputBindingInfo, ACJV::NUM_DIP_SWITCHES> s_dip_switch_bindings = {{
-	{s_dip_switch_info[0].toggle_bind_name, TRANSLATE_NOOP("JVS", "Toggle Test Mode"), nullptr, InputBindingInfo::Type::Button, 0, GenericInputBinding::Unknown},
-	{s_dip_switch_info[1].toggle_bind_name, TRANSLATE_NOOP("JVS", "Toggle Video Voltage"), nullptr, InputBindingInfo::Type::Button, 1, GenericInputBinding::Unknown},
-	{s_dip_switch_info[2].toggle_bind_name, TRANSLATE_NOOP("JVS", "Toggle Monitor Sync Frequency"), nullptr, InputBindingInfo::Type::Button, 2, GenericInputBinding::Unknown},
-	{s_dip_switch_info[3].toggle_bind_name, TRANSLATE_NOOP("JVS", "Toggle Video Sync Split"), nullptr, InputBindingInfo::Type::Button, 3, GenericInputBinding::Unknown},
-}};
-
-static constexpr const std::array<InputBindingInfo, 12> s_jvs_p1_button_bindings = {{
-	{"P1_Up",      TRANSLATE_NOOP("JVS", "P1 Up"),       nullptr, InputBindingInfo::Type::Button, JVS_BTN_UP,      GenericInputBinding::DPadUp},
-	{"P1_Down",    TRANSLATE_NOOP("JVS", "P1 Down"),     nullptr, InputBindingInfo::Type::Button, JVS_BTN_DOWN,    GenericInputBinding::DPadDown},
-	{"P1_Left",    TRANSLATE_NOOP("JVS", "P1 Left"),     nullptr, InputBindingInfo::Type::Button, JVS_BTN_LEFT,    GenericInputBinding::DPadLeft},
-	{"P1_Right",   TRANSLATE_NOOP("JVS", "P1 Right"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_RIGHT,   GenericInputBinding::DPadRight},
-	{"P1_Button1", TRANSLATE_NOOP("JVS", "P1 Button 1"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_1,       GenericInputBinding::Square},
-	{"P1_Button2", TRANSLATE_NOOP("JVS", "P1 Button 2"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2,       GenericInputBinding::Triangle},
-	{"P1_Button3", TRANSLATE_NOOP("JVS", "P1 Button 3"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_3,       GenericInputBinding::Unknown},
-	{"P1_Button4", TRANSLATE_NOOP("JVS", "P1 Button 4"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_4,       GenericInputBinding::Cross},
-	{"P1_Button5", TRANSLATE_NOOP("JVS", "P1 Button 5"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_5,       GenericInputBinding::Circle},
-	{"P1_Button6", TRANSLATE_NOOP("JVS", "P1 Button 6"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_6,       GenericInputBinding::Unknown},
-	{"P1_Start",   TRANSLATE_NOOP("JVS", "P1 Start"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_START,   GenericInputBinding::Start},
-	{"P1_Service", TRANSLATE_NOOP("JVS", "P1 Service"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_SERVICE, GenericInputBinding::Select},
-}};
-
-static constexpr const std::array<InputBindingInfo, 12> s_jvs_p2_button_bindings = {{
-	{"P2_Up",      TRANSLATE_NOOP("JVS", "P2 Up"),       nullptr, InputBindingInfo::Type::Button, JVS_BTN_UP,      GenericInputBinding::DPadUp},
-	{"P2_Down",    TRANSLATE_NOOP("JVS", "P2 Down"),     nullptr, InputBindingInfo::Type::Button, JVS_BTN_DOWN,    GenericInputBinding::DPadDown},
-	{"P2_Left",    TRANSLATE_NOOP("JVS", "P2 Left"),     nullptr, InputBindingInfo::Type::Button, JVS_BTN_LEFT,    GenericInputBinding::DPadLeft},
-	{"P2_Right",   TRANSLATE_NOOP("JVS", "P2 Right"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_RIGHT,   GenericInputBinding::DPadRight},
-	{"P2_Button1", TRANSLATE_NOOP("JVS", "P2 Button 1"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_1,       GenericInputBinding::Square},
-	{"P2_Button2", TRANSLATE_NOOP("JVS", "P2 Button 2"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2,       GenericInputBinding::Triangle},
-	{"P2_Button3", TRANSLATE_NOOP("JVS", "P2 Button 3"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_3,       GenericInputBinding::Unknown},
-	{"P2_Button4", TRANSLATE_NOOP("JVS", "P2 Button 4"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_4,       GenericInputBinding::Cross},
-	{"P2_Button5", TRANSLATE_NOOP("JVS", "P2 Button 5"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_5,       GenericInputBinding::Circle},
-	{"P2_Button6", TRANSLATE_NOOP("JVS", "P2 Button 6"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_6,       GenericInputBinding::Unknown},
-	{"P2_Start",   TRANSLATE_NOOP("JVS", "P2 Start"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_START,   GenericInputBinding::Start},
-	{"P2_Service", TRANSLATE_NOOP("JVS", "P2 Service"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_SERVICE, GenericInputBinding::Select},
-}};
-
-static constexpr const std::array<InputBindingInfo, 4> s_jvs_wheel_bindings = {{ // driving analog bindings, auto-mirrored from Pad0
-	{"SteerRight", TRANSLATE_NOOP("JVS", "Steering Right"), nullptr, InputBindingInfo::Type::HalfAxis, 0, GenericInputBinding::LeftStickRight},
-	{"SteerLeft",  TRANSLATE_NOOP("JVS", "Steering Left"),  nullptr, InputBindingInfo::Type::HalfAxis, 1, GenericInputBinding::LeftStickLeft},
-	{"Gas",        TRANSLATE_NOOP("JVS", "Accelerator"),    nullptr, InputBindingInfo::Type::HalfAxis, 2, GenericInputBinding::R2},
-	{"Brake",      TRANSLATE_NOOP("JVS", "Brake"),          nullptr, InputBindingInfo::Type::HalfAxis, 3, GenericInputBinding::L2},
-}};
-
-// Taiko drum: 8 piezo sensors on JVS analog channels. bind_index = MEASURED channel (in-game TAIKO TEST,
-// scrambled vs the on-screen order): 1P DL=0 DR=3 KL=5 KR=4 | 2P DL=2 DR=7 KL=1 KR=6
-static constexpr const std::array<InputBindingInfo, JVS_DRUM_CHANNEL_MAX> s_jvs_drum_bindings = {{
-	{"P1_DonLeft",  TRANSLATE_NOOP("JVS", "P1 Don Left (inner, red)"),   nullptr, InputBindingInfo::Type::Button, 0, GenericInputBinding::Unknown},
-	{"P1_DonRight", TRANSLATE_NOOP("JVS", "P1 Don Right (inner, red)"),  nullptr, InputBindingInfo::Type::Button, 3, GenericInputBinding::Unknown},
-	{"P1_KaLeft",   TRANSLATE_NOOP("JVS", "P1 Ka Left (outer, blue)"),   nullptr, InputBindingInfo::Type::Button, 5, GenericInputBinding::Unknown},
-	{"P1_KaRight",  TRANSLATE_NOOP("JVS", "P1 Ka Right (outer, blue)"),  nullptr, InputBindingInfo::Type::Button, 4, GenericInputBinding::Unknown},
-	{"P2_DonLeft",  TRANSLATE_NOOP("JVS", "P2 Don Left (inner, red)"),   nullptr, InputBindingInfo::Type::Button, 2, GenericInputBinding::Unknown},
-	{"P2_DonRight", TRANSLATE_NOOP("JVS", "P2 Don Right (inner, red)"),  nullptr, InputBindingInfo::Type::Button, 7, GenericInputBinding::Unknown},
-	{"P2_KaLeft",   TRANSLATE_NOOP("JVS", "P2 Ka Left (outer, blue)"),   nullptr, InputBindingInfo::Type::Button, 1, GenericInputBinding::Unknown},
-	{"P2_KaRight",  TRANSLATE_NOOP("JVS", "P2 Ka Right (outer, blue)"),  nullptr, InputBindingInfo::Type::Button, 6, GenericInputBinding::Unknown},
-}};
-
-// Zoids twin-stick (NM00016/25): custom JVS switch-word wiring, mapped live via the I/O-TEST SWITCH TEST.
-// Left lever -> left stick, right lever -> right stick; Start/Service on the standard JVS bits.
-static constexpr const std::array<InputBindingInfo, 14> s_twinstick_p1_button_bindings = {{
-	{"P1_LLeverUp",    TRANSLATE_NOOP("JVS", "P1 Left Lever Up"),     nullptr, InputBindingInfo::Type::Button,   0x0001, GenericInputBinding::LeftStickUp},
-	{"P1_LLeverDown",  TRANSLATE_NOOP("JVS", "P1 Left Lever Down"),   nullptr, InputBindingInfo::Type::Button,   0x8000, GenericInputBinding::LeftStickDown},
-	{"P1_LLeverLeft",  TRANSLATE_NOOP("JVS", "P1 Left Lever Left"),   nullptr, InputBindingInfo::Type::Button,   0x4000, GenericInputBinding::LeftStickLeft},
-	{"P1_LLeverRight", TRANSLATE_NOOP("JVS", "P1 Left Lever Right"),  nullptr, InputBindingInfo::Type::Button,   0x2000, GenericInputBinding::LeftStickRight},
-	{"P1_RLeverUp",    TRANSLATE_NOOP("JVS", "P1 Right Lever Up"),    nullptr, InputBindingInfo::Type::Button,   0x0010, GenericInputBinding::RightStickUp},
-	{"P1_RLeverDown",  TRANSLATE_NOOP("JVS", "P1 Right Lever Down"),  nullptr, InputBindingInfo::Type::Button,   0x0008, GenericInputBinding::RightStickDown},
-	{"P1_RLeverLeft",  TRANSLATE_NOOP("JVS", "P1 Right Lever Left"),  nullptr, InputBindingInfo::Type::Button,   0x0004, GenericInputBinding::RightStickLeft},
-	{"P1_RLeverRight", TRANSLATE_NOOP("JVS", "P1 Right Lever Right"), nullptr, InputBindingInfo::Type::Button,   0x0002, GenericInputBinding::RightStickRight},
-	{"P1_LTrigger",    TRANSLATE_NOOP("JVS", "P1 Left Trigger"),      nullptr, InputBindingInfo::Type::HalfAxis, 0x0400, GenericInputBinding::L2},
-	{"P1_RTrigger",    TRANSLATE_NOOP("JVS", "P1 Right Trigger"),     nullptr, InputBindingInfo::Type::HalfAxis, 0x1000, GenericInputBinding::R2},
-	{"P1_LButton",     TRANSLATE_NOOP("JVS", "P1 Left Button"),       nullptr, InputBindingInfo::Type::Button,   0x0200, GenericInputBinding::L1},
-	{"P1_RButton",     TRANSLATE_NOOP("JVS", "P1 Right Button"),      nullptr, InputBindingInfo::Type::Button,   0x0800, GenericInputBinding::R1},
-	{"P1_Start",       TRANSLATE_NOOP("JVS", "P1 Start"),            nullptr, InputBindingInfo::Type::Button,   JVS_BTN_START,   GenericInputBinding::Start},
-	{"P1_Service",     TRANSLATE_NOOP("JVS", "P1 Service"),          nullptr, InputBindingInfo::Type::Button,   JVS_BTN_SERVICE, GenericInputBinding::Select},
-}};
-
-// Per-layout fighting action buttons (real labels + per-layout config keys), selected by gameid via
-// GetFightingButtons. D-pad/Start stay in the global P1/P2 tables; generic_mapping = the PS2-port default.
-static constexpr InputBindingInfo s_fight_tekken[] = {
-	{"Tekken_LeftPunch",  TRANSLATE_NOOP("JVS", "Left Punch"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"Tekken_RightPunch", TRANSLATE_NOOP("JVS", "Right Punch"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"Tekken_LeftKick",   TRANSLATE_NOOP("JVS", "Left Kick"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-	{"Tekken_RightKick",  TRANSLATE_NOOP("JVS", "Right Kick"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_5, GenericInputBinding::Circle},
-};
-static constexpr InputBindingInfo s_fight_soulcal[] = {
-	{"SoulCal_Horizontal", TRANSLATE_NOOP("JVS", "Horizontal Attack"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"SoulCal_Vertical",   TRANSLATE_NOOP("JVS", "Vertical Attack"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"SoulCal_Kick",       TRANSLATE_NOOP("JVS", "Kick"),              nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Circle},
-	{"SoulCal_Guard",      TRANSLATE_NOOP("JVS", "Guard"),             nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-};
-static constexpr InputBindingInfo s_fight_sixbutton[] = {
-	{"SixButton_LightPunch",  TRANSLATE_NOOP("JVS", "Light Punch"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"SixButton_MediumPunch", TRANSLATE_NOOP("JVS", "Medium Punch"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"SixButton_HeavyPunch",  TRANSLATE_NOOP("JVS", "Heavy Punch"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::L1},
-	{"SixButton_LightKick",   TRANSLATE_NOOP("JVS", "Light Kick"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-	{"SixButton_MediumKick",  TRANSLATE_NOOP("JVS", "Medium Kick"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_5, GenericInputBinding::Circle},
-	{"SixButton_HeavyKick",   TRANSLATE_NOOP("JVS", "Heavy Kick"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_6, GenericInputBinding::R1},
-};
-static constexpr InputBindingInfo s_fight_gundam[] = {
-	{"Gundam_Shoot",  TRANSLATE_NOOP("JVS", "Shoot"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"Gundam_Melee",  TRANSLATE_NOOP("JVS", "Melee"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"Gundam_Jump",   TRANSLATE_NOOP("JVS", "Jump"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Cross},
-	{"Gundam_Target", TRANSLATE_NOOP("JVS", "Target"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Circle},
-};
-static constexpr InputBindingInfo s_fight_bloodyroar[] = {
-	{"BloodyRoar_Punch", TRANSLATE_NOOP("JVS", "Punch"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"BloodyRoar_Kick",  TRANSLATE_NOOP("JVS", "Kick"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Cross},
-	{"BloodyRoar_Beast", TRANSLATE_NOOP("JVS", "Beast"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Circle},
-	{"BloodyRoar_Block", TRANSLATE_NOOP("JVS", "Block"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Triangle},
-};
-
-// Per-game fighting layouts: identical button scheme to the parent franchise (same JVS bits + host
-// defaults), but their own config keys so each game can be remapped independently of the others.
-static constexpr InputBindingInfo s_fight_fate[] = { // Fate: Unlimited Codes (PS2 manual: Weak/Medium/Strong + Reflect Guard)
-	{"Fate_Weak",   TRANSLATE_NOOP("JVS", "Weak Attack"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"Fate_Medium", TRANSLATE_NOOP("JVS", "Medium Attack"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"Fate_Strong", TRANSLATE_NOOP("JVS", "Strong Attack"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Circle},
-	{"Fate_Guard",  TRANSLATE_NOOP("JVS", "Reflect Guard"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-};
-static constexpr InputBindingInfo s_fight_kinnikuman[] = { // Kinnikuman MGP 1 & 2: Attack, Throw/Grab, Special, Guard
-	{"Kinnikuman_Attack",    TRANSLATE_NOOP("JVS", "Attack"),     nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"Kinnikuman_ThrowGrab", TRANSLATE_NOOP("JVS", "Throw/Grab"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"Kinnikuman_Special",   TRANSLATE_NOOP("JVS", "Special"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Circle},
-	{"Kinnikuman_Guard",     TRANSLATE_NOOP("JVS", "Guard"),      nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-};
-static constexpr InputBindingInfo s_fight_pridegp[] = { // Pride GP 2003 (limb-based: Left/Right Punch + Kick)
-	{"PrideGP_LeftPunch",  TRANSLATE_NOOP("JVS", "Left Punch"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"PrideGP_RightPunch", TRANSLATE_NOOP("JVS", "Right Punch"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"PrideGP_LeftKick",   TRANSLATE_NOOP("JVS", "Left Kick"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-	{"PrideGP_RightKick",  TRANSLATE_NOOP("JVS", "Right Kick"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_5, GenericInputBinding::Circle},
-};
-static constexpr InputBindingInfo s_fight_basara[] = { // Sengoku Basara X (US manual: Weak/Medium/Strong + Striker)
-	{"Basara_Weak",    TRANSLATE_NOOP("JVS", "Weak Attack"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"Basara_Medium",  TRANSLATE_NOOP("JVS", "Medium Attack"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"Basara_Strong",  TRANSLATE_NOOP("JVS", "Strong Attack"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Circle},
-	{"Basara_Striker", TRANSLATE_NOOP("JVS", "Striker"),       nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-};
-static constexpr InputBindingInfo s_fight_sdbz[] = { // Super Dragon Ball Z (PS2 manual: Light/Heavy Attack, Jump, Guard)
-	{"DragonBallZ_Light", TRANSLATE_NOOP("JVS", "Light Attack"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"DragonBallZ_Heavy", TRANSLATE_NOOP("JVS", "Heavy Attack"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"DragonBallZ_Guard", TRANSLATE_NOOP("JVS", "Guard"),        nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Cross},
-	{"DragonBallZ_Jump",  TRANSLATE_NOOP("JVS", "Jump"),         nullptr, InputBindingInfo::Type::Button, JVS_BTN_5, GenericInputBinding::Circle},
-};
-// YuYu Hakusho: Deathmatch (versus, 3 buttons: Punch/Kick/Guard).
-static constexpr InputBindingInfo s_fight_yuyu[] = {
-	{"YuYu_Punch", TRANSLATE_NOOP("JVS", "Punch"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"YuYu_Kick",  TRANSLATE_NOOP("JVS", "Kick"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"YuYu_Guard", TRANSLATE_NOOP("JVS", "Guard"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Cross},
-};
-
-// Fighting page: section title + action buttons per layout.
-static constexpr ACJV::LayoutInfo s_fighting_layout_ui[] = {
-	{"Tekken (TK4 / TK5 / TK5DR)", s_fight_tekken,     false},
-	{"Soul Calibur (SC2 / SC3)",   s_fight_soulcal,    false},
-	{"Gundam VS",                  s_fight_gundam,     true},  // 1 player per cabinet (versus is networked)
-	{"Bloody Roar 3",              s_fight_bloodyroar, false},
-	{"Fate: Unlimited Codes",      s_fight_fate,       false},
-	{"Kinnikuman MGP 1 / 2",       s_fight_kinnikuman, false},
-	{"Pride GP 2003",              s_fight_pridegp,    false},
-	{"Sengoku Basara X",           s_fight_basara,     false},
-	{"Super Dragon Ball Z",        s_fight_sdbz,       false},
-	{"YuYu Hakusho: Deathmatch",   s_fight_yuyu,       false},
-	{"Capcom Fighting Jam",        s_fight_sixbutton,  false}, // 6 buttons -> last so the 4-button sections pair evenly
-};
-
-// Per-layout racing buttons (real labels + per-game keys); 1 player per cabinet. Analog steering/pedals
-// live in s_jvs_wheel_bindings (shared); menu nav = D-pad Up/Down (System).
-static constexpr InputBindingInfo s_race_universal[] = { // Wangan/RRV/MotoGP/Ace Driver 3 (View = Sw2|Push9)
-	{"Racing_ShiftUp",   TRANSLATE_NOOP("JVS", "Shift Up"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::R1},
-	{"Racing_ShiftDown", TRANSLATE_NOOP("JVS", "Shift Down"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::L1},
-	{"Racing_View",      TRANSLATE_NOOP("JVS", "View Change"), nullptr, InputBindingInfo::Type::Button, static_cast<u16>(JVS_BTN_2 | JVS_BTN_9), GenericInputBinding::Triangle},
-};
-static constexpr InputBindingInfo s_race_bg3[] = { // Battle Gear 3 (switch chain @0x1e3f90)
-	{"BG3_ShiftUp",   TRANSLATE_NOOP("JVS", "Shift Up"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_RIGHT, GenericInputBinding::R1},
-	{"BG3_ShiftDown", TRANSLATE_NOOP("JVS", "Shift Down"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_1,     GenericInputBinding::L1},
-	{"BG3_View",      TRANSLATE_NOOP("JVS", "View Change"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_DOWN,  GenericInputBinding::Triangle},
-	{"BG3_Sidebrake", TRANSLATE_NOOP("JVS", "Sidebrake"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_LEFT,  GenericInputBinding::Square},
-	{"BG3_Hazard",    TRANSLATE_NOOP("JVS", "Hazard"),      nullptr, InputBindingInfo::Type::Button, JVS_BTN_UP,    GenericInputBinding::Circle},
-};
-
-static constexpr ACJV::RacingLayoutInfo s_racing_layout_ui[] = {
-	{"Racing (Shift / View)", s_race_universal},
-	{"Battle Gear 3 / Tuned", s_race_bg3},
-};
-
-// Per-layout standard action buttons
-static constexpr InputBindingInfo s_standard_smashcourt[] = {
-	{"Smash_TopSpin", TRANSLATE_NOOP("JVS", "Top Spin"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Cross},
-	{"Smash_Slice",   TRANSLATE_NOOP("JVS", "Slice"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Square},
-};
-static constexpr InputBindingInfo s_standard_technicbeat[] = {
-	{"Technic_Activate", TRANSLATE_NOOP("JVS", "Activate"),     nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"Technic_Action",   TRANSLATE_NOOP("JVS", "Action"),       nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Cross},
-	{"Technic_Super",    TRANSLATE_NOOP("JVS", "Super Action"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Circle},
-};
-static constexpr InputBindingInfo s_standard_baseball[] = {
-	{"Baseball_A", TRANSLATE_NOOP("JVS", "Swing / Throw"),    nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Cross},
-	{"Baseball_B", TRANSLATE_NOOP("JVS", "Full Swing / Run"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Square},
-	{"Baseball_C", TRANSLATE_NOOP("JVS", "Relay Throw"),      nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Triangle},
-};
-// Gundam Quiz Warrior (NM00030): a quiz, but on the same 4-button wiring as the Gundam VS games (own keys).
-static constexpr InputBindingInfo s_standard_gundamquiz[] = {
-	{"GundamQuiz_Shoot",  TRANSLATE_NOOP("JVS", "Shoot"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_1, GenericInputBinding::Square},
-	{"GundamQuiz_Melee",  TRANSLATE_NOOP("JVS", "Melee"),  nullptr, InputBindingInfo::Type::Button, JVS_BTN_2, GenericInputBinding::Triangle},
-	{"GundamQuiz_Jump",   TRANSLATE_NOOP("JVS", "Jump"),   nullptr, InputBindingInfo::Type::Button, JVS_BTN_3, GenericInputBinding::Cross},
-	{"GundamQuiz_Target", TRANSLATE_NOOP("JVS", "Target"), nullptr, InputBindingInfo::Type::Button, JVS_BTN_4, GenericInputBinding::Circle},
-};
-
-// Standard page: section title + action buttons per layout.
-static constexpr ACJV::LayoutInfo s_standard_layout_ui[] = {
-	{"Smash Court Pro Tournament", s_standard_smashcourt,  false, TRANSLATE_NOOP("JVS", "Top Spin + Slice together = Lob / Drop")},
-	{"Technic Beat",               s_standard_technicbeat, false},
-	{"Necchuu! Pro Yakyuu 2002",   s_standard_baseball,    false},
-	{"Gundam Quiz Warrior",        s_standard_gundamquiz,  false},
-};
-
-static constexpr const std::array<InputBindingInfo, 2> s_jvs_coin_bindings = {{
-	{"Coin1", TRANSLATE_NOOP("JVS", "Insert Coin P1"), nullptr, InputBindingInfo::Type::Button, 0, GenericInputBinding::Unknown},
-	{"Coin2", TRANSLATE_NOOP("JVS", "Insert Coin P2"), nullptr, InputBindingInfo::Type::Button, 1, GenericInputBinding::Unknown},
-}};
+#include "ACJV_Inputs.h"
 
 static u16 s_dip_switch_state = DEFAULT_DIP_SWITCH_STATE;
 static bool s_suppress_daemon = true;
 static std::atomic<bool> s_sinden_border_enabled{false};
 static std::atomic<int> s_sinden_border_mode{0};
 static std::atomic<int> s_sinden_border_thickness{10};
+static std::atomic<bool> s_lightgun_link_2p{false};
 static std::string s_gameid;
 
 std::span<const ACJV::DIPSwitchInfo> ACJV::GetDIPSwitches()
@@ -469,10 +246,11 @@ void ACJV::LoadConfig(const SettingsInterface& si)
 			state |= s_dip_switch_masks[i];
 	}
 	s_dip_switch_state = state;
-	s_suppress_daemon = si.GetBoolValue(CONFIG_SECTION, "SuppressDaemon", true);
+	s_suppress_daemon = si.GetBoolValue("Arcade", "SuppressDaemon", true);
 	s_sinden_border_enabled = si.GetBoolValue(CONFIG_SECTION, "SindenBorderEnabled", false);
 	s_sinden_border_mode = si.GetIntValue(CONFIG_SECTION, "SindenBorderMode", 0);
 	s_sinden_border_thickness = si.GetIntValue(CONFIG_SECTION, "SindenBorderThickness", 10);
+	s_lightgun_link_2p = si.GetBoolValue(CONFIG_SECTION, "LightgunLinkAs2P", false);
 }
 
 void ACJV::CopyConfiguration(SettingsInterface* dest_si, const SettingsInterface& src_si, bool copy_settings, bool copy_bindings)
@@ -481,7 +259,7 @@ void ACJV::CopyConfiguration(SettingsInterface* dest_si, const SettingsInterface
 	{
 		for (const DIPSwitchInfo& dip_switch : s_dip_switch_info)
 			dest_si->CopyBoolValue(src_si, CONFIG_SECTION, dip_switch.name);
-		dest_si->CopyBoolValue(src_si, CONFIG_SECTION, "SuppressDaemon");
+		dest_si->CopyBoolValue(src_si, "Arcade", "SuppressDaemon");
 		dest_si->CopyBoolValue(src_si, CONFIG_SECTION, "SindenBorderEnabled");
 		dest_si->CopyIntValue(src_si, CONFIG_SECTION, "SindenBorderMode");
 		dest_si->CopyIntValue(src_si, CONFIG_SECTION, "SindenBorderThickness");
@@ -489,6 +267,7 @@ void ACJV::CopyConfiguration(SettingsInterface* dest_si, const SettingsInterface
 		dest_si->CopyFloatValue(src_si, CONFIG_SECTION, "AnalogSensitivity");
 		dest_si->CopyFloatValue(src_si, CONFIG_SECTION, "TriggerDeadzone");
 		dest_si->CopyBoolValue(src_si, CONFIG_SECTION, "InvertSteering");
+		dest_si->CopyBoolValue(src_si, CONFIG_SECTION, "LightgunLinkAs2P");
 	}
 
 	if (copy_bindings)
@@ -546,7 +325,7 @@ void ACJV::SetDefaultConfiguration(SettingsInterface& si)
 	si.ClearSection(CONFIG_SECTION);
 	for (const DIPSwitchInfo& dip_switch : s_dip_switch_info)
 		si.SetBoolValue(CONFIG_SECTION, dip_switch.name, dip_switch.default_value);
-	si.SetBoolValue(CONFIG_SECTION, "SuppressDaemon", true);
+	si.SetBoolValue("Arcade", "SuppressDaemon", true);
 	si.SetBoolValue(CONFIG_SECTION, "SindenBorderEnabled", false);
 	si.SetIntValue(CONFIG_SECTION, "SindenBorderMode", 0);
 	si.SetIntValue(CONFIG_SECTION, "SindenBorderThickness", 10);
@@ -578,11 +357,37 @@ void ACJV::Write16(u32 addr, u16 val) {
 #define JVS_ASSERT(x) if (!(x)) Console.WriteLn("## ASSERT ## %s:%s:%d %s", __FILE__, __FUNCTION__, __LINE__, #x);
 
 // JVS bus state — volatile runtime values, reset on game switch (see SetGameId)
+
+u16 ACJV::coin[2] = {0, 0};
 static u16 m_jvsSystemButtonState = 0;
 static u16 m_jvsButtonState[JVS_PLAYER_COUNT] = {};
+
+// Motorized card shutter (cabinets whose reader table row sets `shutter`), wired to the FCB board:
+// motor on general-purpose output byte 0 bit 4, three cam sensors on P1 switch byte 0:
+// bit 3 (A, must rise within 600 polls), bit 0 (B, "CS") and bit 2 (C), both within 3600 polls
+// (Zennou Training namcoV290RW*, 0x154aa0). The motor turns a cam; each sensor sees one window.
+// B's window overlaps C's: THE IDOLM@STER (IDLLOAD shutter task 0x36e548, position table 0x4e73f8) stops
+// the cam just after C rises and ejects a card only there, where it reads B and C both high
+// (position 0). Over one turn: A, nothing, B, B+C, C, nothing.
+static bool s_shutter = false;
+static u8 s_shutter_motor = 0;
+static u32 s_shutter_phase = 0;
+static constexpr u32 SHUTTER_TURN = 120; // polls per cam turn (~2 s); the real timing is unknown
+static u8 ShutterSensors()
+{
+	if (s_shutter_motor & 0x10)
+		s_shutter_phase = (s_shutter_phase + 1) % SHUTTER_TURN;
+	const u32 p = s_shutter_phase;
+	u8 sensors = 0;
+	if (p < 30)
+		sensors |= 0x08; // A
+	if (p >= 40 && p < 90)
+		sensors |= 0x01; // B
+	if (p >= 60 && p < 100)
+		sensors |= 0x04; // C
+	return sensors;
+}
 static u8 m_testButtonState = 0;
-static u16 m_coin1 = 0;
-static u16 m_coin2 = 0;
 static u16 m_jvsScreenPosX[JVS_PLAYER_COUNT] = {};
 static u16 m_jvsScreenPosY[JVS_PLAYER_COUNT] = {};
 static float m_jvsLightgunDX[JVS_PLAYER_COUNT] = {-1.0f, -1.0f};  // per-player normalized display X (-1 = off-screen)
@@ -596,14 +401,15 @@ static float m_wheelGas    = 0.0f; // right trigger (R2)
 static float m_wheelBrake  = 0.0f; // left trigger  (L2)
 
 // Per-game JVS button mapping for lightgun games, keyed by NM game ID (see issue #9).
-// Field order: pedal, sensor, sensor_active_high, p1_start, p2_start, p1_trigger, p2_trigger
-// Each value is a JVS bit from JVSButton enum. 0 = not used for this game.
-static const GunMapping s_default_gun_mapping = {JVS_BTN_3, JVS_BTN_RIGHT, false, 0, 0, JVS_BTN_2, 0};
+// Field order: pedal, sensor, sensor_active_high, p1_start, p2_start, p1_trigger, p2_trigger, board, link_2p
+// Each button value is a JVS bit from JVSButton enum. 0 = not used for this game.
+// link_2p: "LINK AS" cabinet side switch bit the game polls (TC3 reads Push3 as MIU-I/O, TC4 reads Push4).
+static const GunMapping s_default_gun_mapping = {JVS_BTN_3, JVS_BTN_RIGHT, false, 0, 0, JVS_BTN_2, 0, GunBoardModel::Classic};
 static const std::map<std::string, GunMapping> s_gun_mappings = {
-	{"NM00003", {0,            0x200,         true,  JVS_BTN_3,  JVS_BTN_6, JVS_BTN_2,    JVS_BTN_5}}, // Vampire Night
-	{"NM00012", {JVS_BTN_6,    0,             false, 0,          0,          JVS_BTN_2,    0}},          // Time Crisis 3
-	{"NM00021", {JVS_BTN_3,    JVS_BTN_RIGHT, false, 0,          0,          JVS_BTN_LEFT, 0}},          // Cobra The Arcade
-	{"NM00032", {JVS_BTN_3,    JVS_BTN_RIGHT, false, 0,          0,          JVS_BTN_LEFT, 0}},          // Time Crisis 4
+	{"NM00003", {0,            0x200,         true,  JVS_BTN_3,  JVS_BTN_6, JVS_BTN_2,    JVS_BTN_5, GunBoardModel::CameraVN}},      // Vampire Night
+	{"NM00012", {JVS_BTN_6,    0,             false, 0,          0,          JVS_BTN_2,    0,         GunBoardModel::TwoTierTC3, JVS_BTN_3}},    // Time Crisis 3
+	{"NM00021", {JVS_BTN_3,    JVS_BTN_RIGHT, false, 0,          0,          JVS_BTN_LEFT, 0,         GunBoardModel::Classic}},       // Cobra The Arcade
+	{"NM00032", {JVS_BTN_3,    JVS_BTN_RIGHT, false, 0,          0,          JVS_BTN_LEFT, 0,         GunBoardModel::SideSwitchTC4, JVS_BTN_4}}, // Time Crisis 4
 };
 static const GunMapping* m_gunMapping = &s_default_gun_mapping;
 
@@ -645,6 +451,7 @@ static const std::map<std::string, StandardLayout> s_standard_layouts = {
 	{"NM00006", StandardLayout::SMASHCOURT},  // Smash Court Pro Tournament
 	{"NM10003", StandardLayout::TECHNICBEAT}, // Technic Beat (unique unofficial gameid; NM00003 = Vampire Night, GameIndex PR #92)
 	{"NM00030", StandardLayout::GUNDAMQUIZ},  // Gundam Quiz Warrior (moved from Fighting: a quiz, not a fighter)
+	{"NM00037", StandardLayout::INUFUKU},     // Quiz Suku Suku Inufuku 2
 };
 
 // Drum (Taiko) and twin-stick (Zoids) gameids for ResolveModeFromGameId (no per-button table).
@@ -653,6 +460,13 @@ static constexpr const char* s_drum_games[] = {
 	"NM00046", "NM00051", "NM00053", "NM00054", "NM00056", "NM00057",
 };
 static constexpr const char* s_twinstick_games[] = {"NM00016", "NM00025"};
+static constexpr const char* s_touch_games[] = { // V290 FCB touch panel games
+	"NM00014", // Dragon Chronicle
+	"NM00020", // Dragon Chronicle Online
+	"NM00022", // THE IDOLM@STER
+	"NM00028", // Druaga Online
+	"NM00036", // Zenno Training (Whole Brain)
+};
 
 // Derive the JVS device mode from the gameid alone (jvsmode= is an optional override, see VMManager).
 JVS_MODE ACJV::ResolveModeFromGameId(const std::string& gameid)
@@ -665,6 +479,8 @@ JVS_MODE ACJV::ResolveModeFromGameId(const std::string& gameid)
 		return JVS_MODE::DRUM;
 	if (std::ranges::find(s_twinstick_games, gameid) != std::ranges::end(s_twinstick_games))
 		return JVS_MODE::TWINSTICK;
+	if (std::ranges::find(s_touch_games, gameid) != std::ranges::end(s_touch_games))
+		return JVS_MODE::TOUCH;
 	return JVS_MODE::DEFAULT;
 }
 
@@ -706,6 +522,7 @@ std::span<const InputBindingInfo> ACJV::GetStandardButtons()
 		case StandardLayout::SMASHCOURT:  return s_standard_smashcourt;
 		case StandardLayout::TECHNICBEAT: return s_standard_technicbeat;
 		case StandardLayout::GUNDAMQUIZ:  return s_standard_gundamquiz;
+		case StandardLayout::INUFUKU:     return s_standard_inufuku;
 	}
 	return {};
 }
@@ -756,9 +573,9 @@ void ACJV::SetMacroState(u32 player, u32 index, bool active)
 void ACJV::InsertCoin(u32 slot)
 {
 	if (slot == 0)
-		m_coin1++;
+		ACJV::coin[0]++;
 	else if (slot == 1)
-		m_coin2++;
+		ACJV::coin[1]++;
 }
 
 void ACJV::SetMode(JVS_MODE mode)
@@ -826,9 +643,13 @@ void ACJV::SetGameId(const std::string& gameid)
 {
 	s_gameid = gameid;
 	// Clean slate: zero all input state on game switch within the emulator
-	ACUART::ResetBg3State(); // re-arm the BG3 acuart HANDLE handshake so a game RESET boots cleanly (no HANDLE ERROR)
-	m_coin1 = 0;
-	m_coin2 = 0;
+	ACUART::SetupGameHandler(gameid);
+	const ACCardReader::ReaderInfo* reader = ACCardReader::GetReaderInfo(gameid);
+	s_shutter = reader && reader->shutter;
+	s_shutter_motor = 0;
+	s_shutter_phase = 0;
+	ACJV::coin[0] = 0;
+	ACJV::coin[1] = 0;
 	m_jvsButtonState[0] = 0;
 	m_jvsButtonState[1] = 0;
 	m_jvsSystemButtonState = 0;
@@ -870,6 +691,8 @@ void ACJV::SetGameId(const std::string& gameid)
 		CurrentBoardID = MIU_IO_JPN_GUN_EXTENTI;
 	else if (gameid == "NM00010" || gameid == "NM00015")
 		CurrentBoardID = TAITO_BG3_IO_PCB; // BG3/BG3T: real Taito K91X0951A board ID (from the F22 EPROM dump)
+	else if (std::ranges::find(s_touch_games, gameid) != std::ranges::end(s_touch_games))
+		CurrentBoardID = FCB_JPN_TOUCHPANEL; // touch games use the V290 FCB PCB
 	else
 		CurrentBoardID = RAYS_PCB;
 }
@@ -882,26 +705,105 @@ const GunMapping& ACJV::GetGunMapping()
 // Per-player lightgun aim source: shared mouse by default, or the player's own controller stick when its
 // Aim Device is set to the pad (GunCon2 has_relative_binds pushes that stick's screen pos here).
 static bool s_gunAimJoystick[JVS_PLAYER_COUNT] = {};
+static u32 s_gunPointerIndex[JVS_PLAYER_COUNT] = {};
 static float s_gunRelativeDX[JVS_PLAYER_COUNT] = {-1.0f, -1.0f};
 static float s_gunRelativeDY[JVS_PLAYER_COUNT] = {-1.0f, -1.0f};
 void ACJV::SetGunAimSource(u32 player, bool joystick) { if (player < JVS_PLAYER_COUNT) s_gunAimJoystick[player] = joystick; }
+void ACJV::SetGunPointerIndex(u32 player, u32 index)
+{
+	if (player < JVS_PLAYER_COUNT && index < InputManager::MAX_POINTER_DEVICES)
+		s_gunPointerIndex[player] = index;
+}
 void ACJV::SetGunRelativeAim(u32 player, float dx, float dy)
 {
 	if (player < JVS_PLAYER_COUNT) { s_gunRelativeDX[player] = dx; s_gunRelativeDY[player] = dy; }
 }
 
+// Namco camera-gun geometry, measured in the VPNGAME binary (GunMgrClass::adjustVal_cz):
+// the visible picture spans +-230x+-140 of a +-320x+-224 acceptance window, so the picture
+// maps to the middle 71.875%/62.5% of the reported range. The ring around it is the
+// aim-beside-the-screen area, and the board reports 0xFFFF/0xFFFF when the camera loses
+// the screen entirely.
+static constexpr float GUN_CAM_VISIBLE_X = 230.0f / 320.0f;
+static constexpr float GUN_CAM_VISIBLE_Y = 140.0f / 224.0f;
+static u16 s_gunRawX[JVS_PLAYER_COUNT] = {0xFFFF, 0xFFFF};
+static u16 s_gunRawY[JVS_PLAYER_COUNT] = {0xFFFF, 0xFFFF};
+static bool s_gunForceOff = false;
+void ACJV::SetGunForceOffscreen(bool held) { s_gunForceOff = held; }
+static float s_gunContour = 0.01f;
+void ACJV::SetGunOffscreenContour(float fraction) { s_gunContour = std::clamp(fraction, 0.0f, 0.05f); }
+
 static void UpdateLightgunFromMouse()
 {
-	float mdx, mdy;
-	const auto& [mx, my] = InputManager::GetPointerAbsolutePosition(0);
-	GSTranslateWindowToDisplayCoordinates(mx, my, &mdx, &mdy);
-
 	constexpr float edge_margin = 0.01f;
 	const auto& gm = ACJV::GetGunMapping();
+	const bool camera = (gm.board == GunBoardModel::CameraVN);
+	const bool side_switch = (gm.board == GunBoardModel::SideSwitchTC4);
+	const bool two_tier = (gm.board == GunBoardModel::TwoTierTC3);
+	const bool unclamped = camera || side_switch || two_tier;
+	const bool raw_input = InputManager::IsUsingRawInput();
 	for (u32 p = 0; p < JVS_PLAYER_COUNT; p++)
 	{
-		const float dx = s_gunAimJoystick[p] ? s_gunRelativeDX[p] : mdx;
-		const float dy = s_gunAimJoystick[p] ? s_gunRelativeDY[p] : mdy;
+		float mdx = -1.0f, mdy = -1.0f, udx = -1.0f, udy = -1.0f;
+		const auto& [mx, my] = InputManager::GetPointerAbsolutePosition(raw_input ? s_gunPointerIndex[p] : 0);
+		GSTranslateWindowToDisplayCoordinates(mx, my, &mdx, &mdy);
+		if (unclamped)
+			GSTranslateWindowToDisplayCoordinatesUnclamped(mx, my, &udx, &udy);
+		const float dx = s_gunAimJoystick[p] ? s_gunRelativeDX[p] : (unclamped ? udx : mdx);
+		const float dy = s_gunAimJoystick[p] ? s_gunRelativeDY[p] : (unclamped ? udy : mdy);
+		if (camera)
+		{
+			const float fx = 0.5f + (dx - 0.5f) * GUN_CAM_VISIBLE_X;
+			const float fy = 0.5f + (0.5f - dy) * GUN_CAM_VISIBLE_Y; //reported Y is bottom-up
+			// Workaround for the PCSX2 pointer limitation: the outer band of the picture counts as
+			// aiming beside the screen, so the native reload (invalid position -> reloadExe) stays reachable.
+			const float contour = s_gunContour;
+			const bool in_aim_area = (dx >= contour && dx <= 1.0f - contour && dy >= contour && dy <= 1.0f - contour);
+			const bool lost = s_gunForceOff || !in_aim_area || (fx < 0.0f || fx > 1.0f || fy < 0.0f || fy > 1.0f);
+			s_gunRawX[p] = lost ? 0xFFFF : static_cast<u16>(std::clamp(fx * 65535.0f, 1.0f, 65534.0f));
+			s_gunRawY[p] = lost ? 0xFFFF : static_cast<u16>(std::clamp(fy * 65535.0f, 1.0f, 65534.0f));
+			if (s_gunRawX[p] == 0x7FFF) s_gunRawX[p] = 0x7FFE; //0x7FFF is skipped by the game's adjust sampler
+			if (s_gunRawY[p] == 0x7FFF) s_gunRawY[p] = 0x7FFE;
+			if (gm.sensor) //the camera still sees the screen from the overscan ring
+				ACJV::SetButtonState(p, gm.sensor, gm.sensor_active_high ? !lost : lost);
+			continue;
+		}
+		if (two_tier)
+		{
+			// TC3's two offscreen tiers (TC3LOAD FUN_0019c800): a coord past [0,640]x[0,448] = yellow
+			// reload, the 0xFFFF/0xFFFF sentinel = red gun-lost.
+			const float overshoot = std::max({0.0f, -dx, dx - 1.0f, -dy, dy - 1.0f});
+			constexpr float LOST = 0.35f; // empirical guess, not real value
+			if (overshoot > LOST)
+			{
+				s_gunRawX[p] = 0xFFFF;
+				s_gunRawY[p] = 0xFFFF;
+			}
+			else
+			{
+				const int px = static_cast<int>(std::lround(dx * 640.0f));
+				const int py = static_cast<int>(std::lround((1.0f - dy) * 448.0f)); //reported Y is bottom-up, native 0..448
+				s_gunRawX[p] = static_cast<u16>(static_cast<s16>(std::clamp(px, -32767, 32767)));
+				s_gunRawY[p] = static_cast<u16>(static_cast<s16>(std::clamp(py, -32767, 32767)));
+			}
+			continue;
+		}
+		if (side_switch)
+		{
+			// TSS-I/O reports the gun position clamped to its field edge plus a separate offscreen
+			// flag; it never zeroes the coordinate (verified in TC4LOAD's JVS parse), so aiming past
+			// a side still tells the game which way to switch screens.
+			const float cx = std::clamp(dx, 0.0f, 1.0f);
+			const float cy = std::clamp(dy, 0.0f, 1.0f);
+			const bool inside = (dx >= 0.0f && dy >= 0.0f && dx <= 1.0f && dy <= 1.0f);
+			m_jvsScreenPosX[p] = static_cast<u16>((1.0f - cx) * 0xFFFF);
+			m_jvsScreenPosY[p] = static_cast<u16>(cy * 0xFFFF);
+			m_jvsLightgunDX[p] = inside ? dx : -1.0f;
+			m_jvsLightgunDY[p] = inside ? dy : -1.0f;
+			if (gm.sensor)
+				ACJV::SetButtonState(p, gm.sensor, gm.sensor_active_high ? inside : !inside);
+			continue;
+		}
 		const bool on_screen = (dx >= 0.0f && dy >= 0.0f && dx < (1.0f - edge_margin) && dy < (1.0f - edge_margin));
 		if (on_screen)
 		{
@@ -920,6 +822,70 @@ static void UpdateLightgunFromMouse()
 		if (gm.sensor)
 			ACJV::SetButtonState(p, gm.sensor, gm.sensor_active_high ? on_screen : !on_screen);
 	}
+}
+
+static bool m_touchPressed = false;
+static bool m_touchPressBound = false;
+static bool m_touchRelActive = false;
+static float m_touchRel[4] = {}; // Left/Right/Up/Down stick deflection
+static std::string m_touchCursorPath;
+
+void ACJV::SetTouchPressed(bool pressed) { m_touchPressed = pressed; }
+void ACJV::SetTouchPressBound(bool bound) { m_touchPressBound = bound; }
+void ACJV::SetTouchRelativeAxis(u32 axis, float value) { if (axis < std::size(m_touchRel)) m_touchRel[axis] = value; }
+void ACJV::SetTouchRelativeActive(bool active) { m_touchRelActive = active; }
+
+// Relative aim draws on its own software-cursor slot (past the guns' MAX+port slots); the mouse shares slot 0.
+static u32 TouchPointerIndex() { return m_touchRelActive ? (InputManager::MAX_POINTER_DEVICES + 2) : 0; }
+
+void ACJV::SetTouchCursor(std::string path, float scale, u32 color)
+{
+	static bool s_shown = false;
+	static u32 s_prev_index = 0;
+	const bool want = (ACJV::GetMode() == JVS_MODE::TOUCH) && !path.empty();
+	const u32 index = TouchPointerIndex();
+	if (s_shown && (!want || s_prev_index != index))
+		ImGuiManager::ClearSoftwareCursor(s_prev_index);
+	m_touchCursorPath = want ? path : std::string();
+	if (want)
+		ImGuiManager::SetSoftwareCursor(index, std::move(path), scale, color);
+	s_shown = want;
+	s_prev_index = index;
+}
+
+// Touch panel pointer: the mouse, or a controller stick via the relative-aim binds (stick deflection maps to
+// the whole screen, like the lightgun relative aim). Touching = the TouchPress bind, or left click when unbound.
+// FCB reports X=Y=0xFFFF when the panel isn't touched.
+static void UpdateTouchFromPointer()
+{
+	float wx, wy;
+	if (m_touchRelActive)
+	{
+		wx = (((m_touchRel[1] > 0.0f) ? m_touchRel[1] : -m_touchRel[0]) + 1.0f) * 0.5f * ImGuiManager::GetWindowWidth();
+		wy = (((m_touchRel[3] > 0.0f) ? m_touchRel[3] : -m_touchRel[2]) + 1.0f) * 0.5f * ImGuiManager::GetWindowHeight();
+	}
+	else
+	{
+		const auto& [mx, my] = InputManager::GetPointerAbsolutePosition(0);
+		wx = mx;
+		wy = my;
+	}
+	if (!m_touchCursorPath.empty())
+		ImGuiManager::SetSoftwareCursorPosition(TouchPointerIndex(), wx, wy);
+
+	const bool pressed = m_touchPressBound ? m_touchPressed : InputManager::IsPointerButtonDown(0, 0);
+	if (!pressed)
+	{
+		m_jvsScreenPosX[0] = 0xFFFF;
+		m_jvsScreenPosY[0] = 0xFFFF;
+		return;
+	}
+	float mdx, mdy;
+	GSTranslateWindowToDisplayCoordinates(wx, wy, &mdx, &mdy);
+	const float cx = (mdx < 0.0f) ? 0.0f : (mdx > 1.0f ? 1.0f : mdx);
+	const float cy = (mdy < 0.0f) ? 0.0f : (mdy > 1.0f ? 1.0f : mdy);
+	m_jvsScreenPosX[0] = std::min<u16>(static_cast<u16>(cx * 0xFFFF), 0xFFFE);
+	m_jvsScreenPosY[0] = std::min<u16>(static_cast<u16>((1.0f - cy) * 0xFFFF), 0xFFFE); // FCB Y axis is bottom-up
 }
 
 // Combine host axes into the 3 JVS analog channels (steer/gas/brake). Steering encoding is per-game.
@@ -1062,8 +1028,6 @@ void do_jvs_packet(const u8* input, u8* output) {
 
 				(*dstSize) += 4;
 			}
-			// TODO: touch panel games
-#if 0
 			else if(m_jvsMode == JVS_MODE::TOUCH)
 			{
 				(*output++) = 0x06; //Screen Pos Input
@@ -1072,8 +1036,18 @@ void do_jvs_packet(const u8* input, u8* output) {
 				(*output++) = 0x01; //channels
 
 				(*dstSize) += 4;
+
+				//GPIO for the card shutter motor
+				if (s_shutter)
+				{
+					(*output++) = 0x12; //GPIO output
+					(*output++) = 0x08; //slot(?) count
+					(*output++) = 0x00;
+					(*output++) = 0x00;
+
+					(*dstSize) += 4;
+				}
 			}
-#endif
 			(*output++) = 0x00; //End of features
 
 			(*dstSize) += 10;
@@ -1107,13 +1081,17 @@ void do_jvs_packet(const u8* input, u8* output) {
 			(*output++) = m_testButtonState|(s_dip_switch_state & TESTMODE);
 			//(*output++) = (m_jvsSystemButtonState == 0x03) ? 0x80 : 0;  //Test
 
-			const u16 p1btn = m_jvsButtonState[0] | m_jvsMacroButtonState[0];
+			u16 p1btn = m_jvsButtonState[0] | m_jvsMacroButtonState[0];
+			if (s_lightgun_link_2p)
+				p1btn |= m_gunMapping->link_2p; // test menu reads it as LINK AS : 2 (RIGHT)
+			if (s_shutter)
+				p1btn = (p1btn & ~0x0D) | ShutterSensors();
 			(*output++) = static_cast<u8>(p1btn);      //Player 1
 			(*output++) = static_cast<u8>(p1btn >> 8); //Player 1
 			(*dstSize) += 4;
 
 			//if (m_jvsButtonState[0])
-			//	Console.WriteLn("JVS P1 buttons: %04X coin:%d", m_jvsButtonState[0], m_coin1);
+			//	Console.WriteLn("JVS P1 buttons: %04X coin:%d", m_jvsButtonState[0], ACJV::coin[0]);
 
 			if(playerCount == 2)
 			{
@@ -1137,15 +1115,15 @@ void do_jvs_packet(const u8* input, u8* output) {
 
 			(*output++) = JVS_CMD_SUCCESS;
 
-			(*output++) = static_cast<u8>(((m_coin1 >> 8) & 0x3f) | (slot1Condition << 6)); //Coin 1 MSB + slot1condition
-			(*output++) = static_cast<u8>(m_coin1 & 0x00ff);                                //Coin 1 LSB
+			(*output++) = static_cast<u8>(((ACJV::coin[0] >> 8) & 0x3f) | (slot1Condition << 6)); //Coin 1 MSB + slot1condition
+			(*output++) = static_cast<u8>(ACJV::coin[0] & 0x00ff);                                //Coin 1 LSB
 
 			(*dstSize) += 3;
 
 			if(slotCount == 2)
 			{
-				(*output++) = static_cast<u8>(((m_coin2 >> 8) & 0x3f) | (slot2Condition << 6)); //Coin 2 MSB + slot2condition
-				(*output++) = static_cast<u8>(m_coin2 & 0x00ff);                                //Coin 2 LSB
+				(*output++) = static_cast<u8>(((ACJV::coin[1] >> 8) & 0x3f) | (slot2Condition << 6)); //Coin 2 MSB + slot2condition
+				(*output++) = static_cast<u8>(ACJV::coin[1] & 0x00ff);                                //Coin 2 LSB
 
 				(*dstSize) += 2;
 			}
@@ -1163,8 +1141,8 @@ void do_jvs_packet(const u8* input, u8* output) {
 			//inWorkChecksum += slotCount;
 			inSize -= 3;
 
-			if(slotCount == 1) m_coin1 += (amountMSB << 8) + amountLSB;
-			if(slotCount == 2) m_coin2 += (amountMSB << 8) + amountLSB;
+			if(slotCount == 1) ACJV::coin[0] += (amountMSB << 8) + amountLSB;
+			if(slotCount == 2) ACJV::coin[1] += (amountMSB << 8) + amountLSB;
 
 			(*output++) = JVS_CMD_SUCCESS;
 
@@ -1183,8 +1161,8 @@ void do_jvs_packet(const u8* input, u8* output) {
 			//inWorkChecksum += slotCount;
 			inSize -= 3;
 
-			if(slotCount == 1) m_coin1 -= (amountMSB << 8) + amountLSB;
-			if(slotCount == 2) m_coin2 -= (amountMSB << 8) + amountLSB;
+			if(slotCount == 1) ACJV::coin[0] -= (amountMSB << 8) + amountLSB;
+			if(slotCount == 2) ACJV::coin[1] -= (amountMSB << 8) + amountLSB;
 
 			(*output++) = JVS_CMD_SUCCESS;
 
@@ -1244,6 +1222,8 @@ void do_jvs_packet(const u8* input, u8* output) {
 
 			if(m_jvsMode == JVS_MODE::LIGHTGUN)
 				UpdateLightgunFromMouse();
+			else if(m_jvsMode == JVS_MODE::TOUCH)
+				UpdateTouchFromPointer();
 
 			(*output++) = JVS_CMD_SUCCESS;
 
@@ -1255,7 +1235,18 @@ void do_jvs_packet(const u8* input, u8* output) {
 			// frame), so return that one gun's player position - gun 1 -> P1, gun 2 -> P2.
 			const u32 pl = (channel >= 1 && channel <= JVS_PLAYER_COUNT) ? (channel - 1u) : 0u;
 			u16 posX = 0, posY = 0;
-			if(m_jvsMode == JVS_MODE::LIGHTGUN && m_jvsLightgunDX[pl] >= 0.0f)
+			const GunBoardModel board = ACJV::GetGunMapping().board;
+			if(m_jvsMode == JVS_MODE::TOUCH)
+			{
+				posX = m_jvsScreenPosX[0];
+				posY = m_jvsScreenPosY[0];
+			}
+			else if(m_jvsMode == JVS_MODE::LIGHTGUN && (board == GunBoardModel::CameraVN || board == GunBoardModel::TwoTierTC3))
+			{ //values built straight in UpdateLightgunFromMouse (0xFFFF/0xFFFF = camera lost / fully off)
+				posX = s_gunRawX[pl];
+				posY = s_gunRawY[pl];
+			}
+			else if(m_jvsMode == JVS_MODE::LIGHTGUN && m_jvsLightgunDX[pl] >= 0.0f)
 			{
 				const float scaleX = (ACJV::CurrentBoardID == MIU_IO_JPN_GUN_EXTENTI) ? 640.0f : 0xFFFF;
 				const float scaleY = (ACJV::CurrentBoardID == MIU_IO_JPN_GUN_EXTENTI) ? 224.0f : 0xFFFF;
@@ -1296,11 +1287,57 @@ void do_jvs_packet(const u8* input, u8* output) {
 				{
 					int p1Recoil = (gpvalue >= 0x50) ? 1 : 0;
 					(void)p1Recoil;
+					s_shutter_motor = gpvalue;
 				}
 			}
 
 			(*output++) = JVS_CMD_SUCCESS;
 			(*dstSize) += 1;
+		}
+		break;
+		// Namco vendor command 0x70. Two dialects share it: the FCB touch panel sends a sub-command
+		// plus args (0x60 status = 1, 0x62 touch init = 2, 0x18 boot config = 4) and waits on an echo
+		// with report 0x01; the Sys246gun camera board (VN) sends adjust-control sub 0x40 and its
+		// n246JvioNamcoGun* parsers expect report, 0xFF marker, length, then payload[2] = 1 (complete).
+		case JVS::NAMCO_VENDOR:
+		{
+			JVS_ASSERT(inSize != 0);
+			u8 sub = (*input++);
+			inWorkChecksum += sub;
+			inSize--;
+
+			if (ACJV::GetGunMapping().board == GunBoardModel::CameraVN)
+			{
+				while (inSize != 0)
+				{
+					u8 data = (*input++);
+					inWorkChecksum += data;
+					inSize--;
+				}
+				(*output++) = JVS_CMD_SUCCESS;
+				(*output++) = 0xFF;
+				(*output++) = 0x04; //payload length
+				(*output++) = sub;
+				(*output++) = 0x00;
+				(*output++) = 0x01; //payload[2]: adjust complete (the real board reports busy first; ours finishes instantly)
+				(*output++) = 0x00;
+				(*dstSize) += 7;
+			}
+			else
+			{
+				u8 args = (sub == 0x60) ? 1 : (sub == 0x62) ? 2 : (sub == 0x18) ? 4 : inSize;
+				for(u8 i = 0; i < args && inSize != 0; i++)
+				{
+					u8 data = (*input++);
+					inWorkChecksum += data;
+					inSize--;
+				}
+				(*output++) = JVS_CMD_SUCCESS;
+				(*output++) = 0x02; //payload length
+				(*output++) = sub;  //sub-command echo
+				(*output++) = 0x01; //status: ready
+				(*dstSize) += 4;
+			}
 		}
 		break;
 		default:
@@ -1335,7 +1372,7 @@ void do_acjv_packet() {
 		rd16[1]      = JvFirmwareVersion();
 		rd16[0x14]   = RootPacketID; // Xored with value at 0x10 in send packet, needs to be the same
 		rd16[0x21]   = wr16[0x0D];
-		rd16[0x30]  = s_dip_switch_state; // here the game polls the dip switch values?
+		rdbuf[0x30]  = s_dip_switch_state; // here the game polls the dip switch values?
 		static u8 s_acFrameSeq = 0;
 		rdbuf[0x57] = ++s_acFrameSeq; // game waits on this byte advancing each frame to finalize a coin decrement
 		u16 PacketID = wr16[0x0C];
@@ -1407,5 +1444,5 @@ void ACJV::UpdateFcaFrame()
 	rdbuf[0xe2] = (s_dip_switch_state & TESTMODE) ? 0x80 : 0;
 
 	// COIN: FCA-1 coin counter @rdbuf[0xc0]; RRV credits on increase (FUN_0022aa88). Mirror our coin count.
-	rdbuf[0xc0] = (u8)m_coin1;
+	rdbuf[0xc0] = (u8)ACJV::coin[0];
 }

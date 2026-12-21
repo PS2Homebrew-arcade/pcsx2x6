@@ -103,6 +103,7 @@
     <addaction name="actionAudioSettings"/>
     <addaction name="actionMemoryCardSettings"/>
     <addaction name="actionDEV9Settings"/>
+    <addaction name="actionCardReaderSettings"/>
     <addaction name="actionFolderSettings"/>
     <addaction name="actionAchievementSettings"/>
     <addaction name="separator"/>
@@ -149,6 +150,10 @@
     <addaction name="actionEnableEEConsoleLogging"/>
     <addaction name="actionEnableIOPConsoleLogging"/>
     <addaction name="actionEnableCDVDVerboseReads"/>
+    <addaction name="actionEnable_ACATA_Read_Logging"/>
+    <addaction name="actionEnable_SRAM_Access_Logging"/>
+    <addaction name="actionEnable_RAM_Access_Logging"/>
+    <addaction name="actionEnable_UART_Access_Logging"/>
    </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
@@ -704,6 +709,14 @@
     <string>&amp;Network &amp;&amp; HDD</string>
    </property>
   </action>
+  <action name="actionCardReaderSettings">
+   <property name="icon">
+    <iconset theme="memcard-line"/>
+   </property>
+   <property name="text">
+    <string>&amp;Card Reader</string>
+   </property>
+  </action>
   <action name="actionFolderSettings">
    <property name="icon">
     <iconset theme="folder-settings-line"/>
@@ -1073,6 +1086,38 @@
    </property>
    <property name="text">
     <string>Edit &amp;Patches...</string>
+   </property>
+  </action>
+  <action name="actionEnable_ACATA_Read_Logging">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Enable Arcade ATA Read Logging</string>
+   </property>
+  </action>
+  <action name="actionEnable_SRAM_Access_Logging">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Enable Arcade SRAM Access Logging</string>
+   </property>
+  </action>
+  <action name="actionEnable_RAM_Access_Logging">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Enable Arcade RAM Access Logging</string>
+   </property>
+  </action>
+  <action name="actionEnable_UART_Access_Logging">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Enable Arcade UART RX/TX Logging</string>
    </property>
   </action>
  </widget>

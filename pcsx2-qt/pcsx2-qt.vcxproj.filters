@@ -119,6 +119,12 @@
     <ClCompile Include="Settings\MemoryCardSettingsWidget.cpp">
       <Filter>Settings</Filter>
     </ClCompile>
+    <ClCompile Include="Settings\CardReaderSettingsWidget.cpp">
+      <Filter>Settings</Filter>
+    </ClCompile>
+    <ClCompile Include="Settings\AudioLatencySlider.cpp">
+      <Filter>Settings</Filter>
+    </ClCompile>
     <ClCompile Include="Settings\AudioSettingsWidget.cpp">
       <Filter>Settings</Filter>
     </ClCompile>
@@ -305,6 +311,9 @@
     <ClInclude Include="Settings\MemoryCardConvertWorker.h">
       <Filter>Settings</Filter>
     </ClInclude>
+    <ClInclude Include="Settings\AudioLatencySlider.h">
+      <Filter>Settings</Filter>
+    </ClInclude>
     <ClInclude Include="Settings\OsdFontPickerDialog.h">
       <Filter>Settings</Filter>
     </ClInclude>
@@ -380,6 +389,9 @@
       <Filter>Settings</Filter>
     </QtMoc>
     <QtMoc Include="Settings\MemoryCardSettingsWidget.h">
+      <Filter>Settings</Filter>
+    </QtMoc>
+    <QtMoc Include="Settings\CardReaderSettingsWidget.h">
       <Filter>Settings</Filter>
     </QtMoc>
     <QtMoc Include="Settings\AudioSettingsWidget.h">
@@ -594,6 +606,12 @@
       <Filter>Settings</Filter>
     </QtUi>
     <QtUi Include="Settings\AudioSettingsWidget.ui">
+      <Filter>Settings</Filter>
+    </QtUi>
+    <QtUi Include="Settings\CardReaderCardsTab.ui">
+      <Filter>Settings</Filter>
+    </QtUi>
+    <QtUi Include="Settings\CardReaderConfigTab.ui">
       <Filter>Settings</Filter>
     </QtUi>
     <QtUi Include="Settings\AudioStretchSettingsDialog.ui">
