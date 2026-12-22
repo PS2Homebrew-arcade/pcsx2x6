@@ -1364,6 +1364,8 @@ struct Pcsx2Config
 		bool RAMVerboseReads{false};
 		bool ATAVerboseReads{false};
 		bool UARTVerbose{false};
+		bool ACJVVerbose{false};
+		
 		ArcadeCardBackend CardReaderBackend = ArcadeCardBackend::Native;
 		std::string CardReaderPipe; // empty = the reader's default pipe
 		std::string CardReaderFolder; // root of the per-game card folders, empty = <data>/cards
