@@ -88,7 +88,10 @@ enum DMAMadrAddresses
     HWx_DMA9_MADR  = 0x1f801520,
     HWx_DMA10_MADR = 0x1f801530,
     HWx_DMA11_MADR = 0x1f801540,
-    HWx_DMA12_MADR = 0x1f801550
+    HWx_DMA12_MADR = 0x1f801550,
+    HWx_DMA13_MADR = 0x1f801580,
+    HWx_DMA14_MADR = 0x1f8015a0,
+    HWx_DMA15_MADR = 0x1f8015c0
 };
 
 enum DMABcrAddresses
@@ -107,7 +110,10 @@ enum DMABcrAddresses
     HWx_DMA9_BCR  = 0x1f801524,
     HWx_DMA10_BCR = 0x1f801534,
     HWx_DMA11_BCR = 0x1f801544,
-    HWx_DMA12_BCR = 0x1f801554
+    HWx_DMA12_BCR = 0x1f801554,
+    HWx_DMA13_BCR = 0x1f801584,
+    HWx_DMA14_BCR = 0x1f8015a4,
+    HWx_DMA15_BCR = 0x1f8015c4
 };
 
 enum DMAChcrAddresses
@@ -124,7 +130,10 @@ enum DMAChcrAddresses
     HWx_DMA9_CHCR  = 0x1f801528,
     HWx_DMA10_CHCR = 0x1f801538,
     HWx_DMA11_CHCR = 0x1f801548,
-    HWx_DMA12_CHCR = 0x1f801558
+    HWx_DMA12_CHCR = 0x1f801558,
+    HWx_DMA13_CHCR = 0x1f80158c,
+    HWx_DMA14_CHCR = 0x1f8015ac,
+    HWx_DMA15_CHCR = 0x1f8015cc
 };
 
 enum DMATadrAddresses
@@ -296,6 +305,21 @@ static dma_mbc&		hw_dma12	= (dma_mbc&) iopHw[0x1550];
 #define HW_DMA_PCR2  (psxHu32(0x1570))
 #define HW_DMA_ICR2  (psxHu32(0x1574))
 
+// i.LINK DMAC (channels 13-15): madr, dlen (bytes), slice, chcr, then rtar and DMAR windows.
+#define HW_DMA13_MADR (psxHu32(0x1580))
+#define HW_DMA13_BCR  (psxHu32(0x1584))
+#define HW_DMA13_CHCR (psxHu32(0x158c))
+
+#define HW_DMA14_MADR (psxHu32(0x15a0))
+#define HW_DMA14_BCR  (psxHu32(0x15a4))
+#define HW_DMA14_CHCR (psxHu32(0x15ac))
+
+#define HW_DMA15_MADR (psxHu32(0x15c0))
+#define HW_DMA15_BCR  (psxHu32(0x15c4))
+#define HW_DMA15_CHCR (psxHu32(0x15cc))
+
+#define HW_DMA_PCR3  (psxHu32(0x15f0))
+
 enum IopEventId
 {
 	IopEvt_SIF2,
@@ -313,6 +337,7 @@ enum IopEventId
 	IopEvt_Dma8,
 	IopEvt_USB,
 	IopEvt_SIO2,
+	IopEvt_FW,
 };
 
 extern void PSX_INT( IopEventId n, s32 ecycle);
