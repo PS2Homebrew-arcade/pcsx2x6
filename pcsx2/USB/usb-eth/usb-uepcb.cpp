@@ -255,7 +255,7 @@ namespace usb_uepcb
 	// [2-byte LE length = frame length + 8][frame][8 zero bytes].
 	static std::vector<u8> to_bulkin(const u8* eth, int len)
 	{
-		const int padded_len = std::max(len, 60);
+		const int padded_len = std::max<int>(len, 60);
 		std::vector<u8> v;
 		v.reserve(2 + padded_len + 8);
 		const int p = padded_len + 8;
