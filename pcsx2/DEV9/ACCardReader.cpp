@@ -4,6 +4,7 @@
 #include "ACCardReader.h"
 #include "ACCORE.h"
 #include "ACCardFile.h"
+#include "ACDruagaICCard.h"
 #include "ACJV.h"
 #include "ACNamcoICCard.h"
 #include "ACSanwaPrinter.h"
@@ -50,6 +51,7 @@
 // Readers shared between games get one row per game with the same reader columns.
 #define SANWA_CRP ACCardReader::Protocol::SanwaCRP, "Sanwa CRP-1231LR (magnetic, printing, card dispenser)", ACCardReader::Mech::C1231LR, ACCardReader::Media::Magnetic
 #define EXCARD_IC ACCardReader::Protocol::Excard,   "Namco IC card R/W (EXCARD)",                            ACCardReader::Mech::EXCARD,  ACCardReader::Media::IC
+#define DRUAGA_IC ACCardReader::Protocol::DruagaIC, "IC card R/W with card transport (MIFARE Classic 1K)",   ACCardReader::Mech::ICU,     ACCardReader::Media::IC
 static constexpr ACCardReader::ReaderInfo s_readers[] = {
 	{"NM00014", "Dragon Chronicle",              SANWA_CRP, 1, true,  true,  0,     "crp1231"},
 	{"NM00020", "Dragon Chronicle Online",       SANWA_CRP, 1, true,  true,  0,     "crp1231"},
@@ -59,9 +61,12 @@ static constexpr ACCardReader::ReaderInfo s_readers[] = {
 	{"NM00027", "Super Dragon Ball Z",           EXCARD_IC, 2, false, true,  624,   "excard"},
 	{"NM00019", "Tekken 5 / 5.1",                EXCARD_IC, 2, false, true,  624,   "excard"},
 	{"NM00026", "Tekken 5 Dark Resurrection",    EXCARD_IC, 2, false, true,  624,   "excard"},
+	// Druaga cards are created at the Tower. The Station cannot create a card.
+	{"NM00028", "Druaga Online",                 DRUAGA_IC, 1, false, true,  0,     "druaga"},
 };
 #undef SANWA_CRP
 #undef EXCARD_IC
+#undef DRUAGA_IC
 // clang-format on
 
 static std::mutex s_status_mutex;
@@ -172,6 +177,18 @@ bool ACCardReader::HasCardRegions(std::string_view serial)
 {
 	const ReaderInfo* info = GetReaderInfo(serial);
 	return info && info->protocol == Protocol::Excard && serial != "NM00027"; // Tekken 5 / 5.1 / DR
+}
+
+bool ACCardReader::CanStackCards(std::string_view serial)
+{
+	const ReaderInfo* info = GetReaderInfo(serial);
+	return info && info->protocol == Protocol::Excard;
+}
+
+bool ACCardReader::ConvertsBinCards(std::string_view serial)
+{
+	const ReaderInfo* info = GetReaderInfo(serial);
+	return info && info->protocol != Protocol::DruagaIC;
 }
 
 int ACCardReader::GetCardRegion(const std::string& path)
@@ -833,14 +850,81 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// Druaga Online's IC card R/W, native. One reader. A card is its plain 0x300-byte "<card>.bin"
+// image, the same file as the Tower uses, saved in place.
+// The player puts a card in the slot; the game draws it in and later gives it back.
+// ---------------------------------------------------------------------------
+static std::atomic<ACDruagaICCard::Phase> s_druaga_phase{ACDruagaICCard::Phase::Absent}; // read by the UI too
+
+class DruagaNativeDevice final : public CardUartDevice
+{
+public:
+	ACDruagaICCard::Reader reader;
+	std::string path; // the card in the reader (full path)
+
+	DruagaNativeDevice() { reader.save = [this]() { return Save(); }; }
+
+	void Reset() override
+	{
+		CardUartDevice::Reset();
+		reader.Reset();
+		path.clear();
+		SetStatusCard(0, std::string());
+		Poll();
+	}
+
+	void TxByte(u8 value) override
+	{
+		const bool had_card = reader.phase != ACDruagaICCard::Phase::Absent;
+		const int result = reader.Feed(value, m_wire);
+		if (result == ACDruagaICCard::BAD_FRAME)
+			Console.Error("CARDRW: Druaga reader dropped an invalid frame");
+		else if (result == ACDruagaICCard::BAD_LENGTH)
+			Console.Error("CARDRW: Druaga reader command %02X has a wrong payload size", reader.last_command);
+		else if (result == ACDruagaICCard::UNKNOWN_COMMAND)
+			Console.Error("CARDRW: Druaga reader command %02X is not implemented", reader.last_command);
+		else if (result >= 0)
+			CARD_LOG("Druaga: command %02X", result);
+
+		if (result == ACDruagaICCard::READ16 || result == ACDruagaICCard::READ48)
+			StampStatus(0, false);
+		if (had_card && reader.phase == ACDruagaICCard::Phase::Absent)
+		{
+			Console.WriteLn(Color_StrongGreen, "CARDRW: the game returned %s", Path::GetFileName(path).data());
+			path.clear();
+			SetStatusCard(0, std::string());
+		}
+		Poll();
+	}
+
+	void Poll() override { s_druaga_phase = reader.phase; }
+
+private:
+	bool Save()
+	{
+		Error error;
+		if (!ACCardFile::SaveRaw(path, reader.card, &error))
+		{
+			Console.Error("CARDRW: failed to write card '%s': %s", path.c_str(), error.GetDescription().c_str());
+			return false;
+		}
+		StampStatus(0, true);
+		return true;
+	}
+};
+
+// ---------------------------------------------------------------------------
 
 static ExcardNativeDevice* s_ic = nullptr; // the active native device, if any
 static SanwaNativeDevice* s_sanwa = nullptr;
+static DruagaNativeDevice* s_druaga = nullptr;
 
 std::unique_ptr<ACUARTDevice> ACCardReader::CreateDevice(const std::string& serial)
 {
 	s_ic = nullptr;
 	s_sanwa = nullptr;
+	s_druaga = nullptr;
+	s_druaga_phase = ACDruagaICCard::Phase::Absent;
 	s_port_out = 0;
 	s_presence = 0;
 	s_ic_cards[0] = s_ic_cards[1] = 0;
@@ -865,6 +949,8 @@ std::unique_ptr<ACUARTDevice> ACCardReader::CreateDevice(const std::string& seri
 	else if (backend == Backend::Native && info->protocol == Protocol::SanwaCRP)
 		dev.reset(s_sanwa = new SanwaNativeDevice(
 			info->mech == Mech::C1231BR ? ACSanwaCrp::Mech::C1231BR : ACSanwaCrp::Mech::C1231LR, GetCardDirectory(serial, cfg.CardReaderFolder)));
+	else if (backend == Backend::Native && info->protocol == Protocol::DruagaIC)
+		dev.reset(s_druaga = new DruagaNativeDevice());
 	else
 		return nullptr;
 
@@ -958,6 +1044,37 @@ bool ACCardReader::InsertCard(u32 slot, std::span<const std::string> paths)
 		s_sanwa->Core().SetInserted(true);
 		SetStatusCard(slot, names);
 	}
+	else if (s_druaga && slot == 0 && paths.size() == 1)
+	{
+		if (s_druaga->reader.phase != ACDruagaICCard::Phase::Absent)
+		{
+			Console.Error("CARDRW: the reader still holds a card");
+			return false;
+		}
+		if (!ACCardFile::IsLegacyCardFile(paths[0]))
+		{
+			Console.Error("CARDRW: '%s' is not a .bin card image", paths[0].c_str());
+			return false;
+		}
+		ACCardFile::Card file;
+		Error error;
+		if (!ACCardFile::Load(paths[0], &file, &error))
+		{
+			Console.Error("CARDRW: cannot read card '%s': %s", paths[0].c_str(), error.GetDescription().c_str());
+			return false;
+		}
+		if (file.data.size() != ACDruagaICCard::CARD_SIZE)
+		{
+			Console.Error("CARDRW: '%s' is not a %u-byte Druaga Online card", paths[0].c_str(), ACDruagaICCard::CARD_SIZE);
+			return false;
+		}
+		ACDruagaICCard::Image image;
+		std::copy(file.data.begin(), file.data.end(), image.begin());
+		s_druaga->reader.Insert(image);
+		s_druaga->path = paths[0];
+		s_druaga->Poll();
+		SetStatusCard(slot, names);
+	}
 	else
 		return false;
 	Console.WriteLn(Color_StrongGreen, "CARDRW: inserted %s into reader %u", names.c_str(), slot + 1);
@@ -987,6 +1104,15 @@ bool ACCardReader::EjectCard(u32 slot)
 			return false;
 		s_sanwa->Core().SetInserted(false);
 	}
+	else if (s_druaga && slot == 0)
+	{
+		// Only a card that the transport has not drawn in can be pulled back; the game returns the others.
+		if (s_druaga->reader.phase != ACDruagaICCard::Phase::Offered)
+			return false;
+		s_druaga->reader.Remove();
+		s_druaga->path.clear();
+		s_druaga->Poll();
+	}
 	else
 		return false;
 	SetStatusCard(slot, std::string());
@@ -1004,6 +1130,12 @@ ACCardReader::Status ACCardReader::GetStatus()
 	}
 	if (s_sanwa)
 		st.can_insert[0] = st.can_eject[0] = !s_sanwa_held;
+	if (s_druaga)
+	{
+		const ACDruagaICCard::Phase phase = s_druaga_phase;
+		st.can_insert[0] = phase == ACDruagaICCard::Phase::Absent;
+		st.can_eject[0] = phase == ACDruagaICCard::Phase::Offered;
+	}
 	return st;
 }
 

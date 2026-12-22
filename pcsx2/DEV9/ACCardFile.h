@@ -65,6 +65,8 @@ namespace ACCardFile
 	bool Load(const std::string& path, Card* card, Error* error);
 	// New format, written to a temporary file and renamed over the old one.
 	bool Save(const std::string& path, const Card& card, Error* error);
+	// Raw bytes (a plain .bin card), written the same way.
+	bool SaveRaw(const std::string& path, std::span<const u8> data, Error* error);
 
 	// The visible image: front art (or white) with the ink on it.
 	RGBA8Image RenderFront(const Card& card);
