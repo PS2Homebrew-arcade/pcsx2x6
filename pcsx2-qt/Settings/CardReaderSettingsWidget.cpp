@@ -278,8 +278,9 @@ void CardReaderSettingsWidget::refreshCards()
 		const std::string path = Path::Combine(dir, name);
 		QTreeWidgetItem* item = new QTreeWidgetItem(m_reader.cards);
 		item->setText(0, QString::fromStdString(name));
-		QString type = ACCardFile::IsLegacyCardFile(name) ? tr("%1 (old .bin)").arg(media) : media;
-		QString tip = ACCardFile::IsLegacyCardFile(name) ? tr("Saved as .card.png the next time the game writes it.") : QString();
+		const bool converts = ACCardFile::IsLegacyCardFile(name) && ACCardReader::ConvertsBinCards(selectedSerial());
+		QString type = converts ? tr("%1 (old .bin)").arg(media) : media;
+		QString tip = converts ? tr("Saved as .card.png the next time the game writes it.") : QString();
 		if (ACCardReader::HasCardRegions(selectedSerial()))
 		{
 			const int region = ACCardReader::GetCardRegion(path);
@@ -573,8 +574,7 @@ bool CardReaderSettingsWidget::printedCards() const
 
 bool CardReaderSettingsWidget::stackable() const
 {
-	const ACCardReader::ReaderInfo* info = ACCardReader::GetReaderInfo(selectedSerial());
-	return info && info->media == ACCardReader::Media::IC;
+	return ACCardReader::CanStackCards(selectedSerial());
 }
 
 // The card's front as a card: rounded corners and an edge around the face.
