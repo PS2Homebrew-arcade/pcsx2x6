@@ -167,7 +167,13 @@ jobs:
 
   # Upload the Artifacts
   upload_artifacts:
-    if: github.repository == 'PS2Homebrew-arcade/pcsx2x6'
+    if: |
+      always() &&
+      github.repository == 'PS2Homebrew-arcade/pcsx2x6' &&
+      needs.cut-release.result == 'success' &&
+      needs.build_linux_flatpak.result == 'success' &&
+      needs.build_linux_qt.result == 'success' &&
+      needs.build_windows_qt.result == 'success'
     needs:
       - cut-release
       - build_linux_flatpak
