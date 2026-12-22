@@ -205,6 +205,7 @@
      <addaction name="actionInputRecControllerLogs"/>
     </widget>
     <addaction name="actionOpenDataDirectory"/>
+    <addaction name="actionCardEditor"/>
     <addaction name="actionCoverDownloader"/>
     <addaction name="actionToggleSoftwareRendering"/>
     <addaction name="separator"/>
@@ -857,6 +858,14 @@
    </property>
    <property name="text">
     <string>Open Memory Card Directory...</string>
+   </property>
+  </action>
+  <action name="actionCardEditor">
+   <property name="icon">
+    <iconset theme="memcard-line"/>
+   </property>
+   <property name="text">
+    <string>&amp;Card Editor...</string>
    </property>
   </action>
   <action name="actionOpenDataDirectory">

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "CardReaderSettingsWidget.h"
+#include "CardEditDialog.h"
 #include "QtHost.h"
 #include "QtUtils.h"
 #include "SettingWidgetBinder.h"
@@ -179,6 +180,7 @@ CardReaderSettingsWidget::CardReaderSettingsWidget(SettingsWindow* settings_dial
 	connect(m_reader.refresh, &QPushButton::clicked, this, &CardReaderSettingsWidget::refreshCards);
 	connect(m_reader.create, &QPushButton::clicked, this, &CardReaderSettingsWidget::onNewCard);
 	connect(m_reader.rename, &QPushButton::clicked, this, &CardReaderSettingsWidget::renameSelected);
+	connect(m_reader.edit, &QPushButton::clicked, this, &CardReaderSettingsWidget::editSelected);
 	connect(m_reader.remove, &QPushButton::clicked, this, &CardReaderSettingsWidget::deleteSelected);
 	connect(m_reader.cards, &QTreeWidget::customContextMenuRequested, this, &CardReaderSettingsWidget::cardMenu);
 	connect(m_reader.cards, &QTreeWidget::itemSelectionChanged, this, &CardReaderSettingsWidget::updateStatus);
@@ -395,6 +397,7 @@ void CardReaderSettingsWidget::updateStatus()
 	const bool in_reader = running && (std::find(std::begin(st.cards), std::end(st.cards), name) != std::end(st.cards) ||
 	                                   std::find(std::begin(st.stacked), std::end(st.stacked), name) != std::end(st.stacked));
 	m_reader.rename->setEnabled(!name.empty() && !in_reader);
+	m_reader.edit->setEnabled(!name.empty() && !in_reader);
 	m_reader.remove->setEnabled(!name.empty() && !in_reader);
 }
 
@@ -421,6 +424,17 @@ void CardReaderSettingsWidget::renameSelected()
 		return;
 	}
 	refreshCards(); // the pre-selection followed the card
+}
+
+void CardReaderSettingsWidget::editSelected()
+{
+	const QString name = selectedCardName();
+	if (name.isEmpty())
+		return;
+	CardEditDialog dlg(QtUtils::GetRootWidget(this), selectedSerial(), cardDirectory(), name.toStdString());
+	dlg.exec();
+	m_preview_path.clear(); // the art may have changed
+	refreshCards();
 }
 
 void CardReaderSettingsWidget::deleteSelected()
@@ -459,6 +473,7 @@ void CardReaderSettingsWidget::cardMenu(const QPoint& pos)
 		}
 		menu.addSeparator();
 		menu.addAction(tr("Rename"), this, &CardReaderSettingsWidget::renameSelected)->setEnabled(m_reader.rename->isEnabled());
+		menu.addAction(tr("Edit..."), this, &CardReaderSettingsWidget::editSelected)->setEnabled(m_reader.edit->isEnabled());
 		menu.addAction(tr("Delete"), this, &CardReaderSettingsWidget::deleteSelected)->setEnabled(m_reader.remove->isEnabled());
 		menu.addSeparator();
 	}

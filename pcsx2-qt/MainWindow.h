@@ -176,6 +176,7 @@ private Q_SLOTS:
 	void onDiscordServerActionTriggered();
 	void onAboutActionTriggered();
 	void onToolsOpenDataDirectoryTriggered();
+	void onToolsCardEditorTriggered();
 	void onToolsCoverDownloaderTriggered();
 #if !defined(__APPLE__)
 	void onCreateGameShortcutTriggered();
