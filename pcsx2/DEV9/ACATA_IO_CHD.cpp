@@ -1,6 +1,8 @@
 #include "ACATA_IO_CHD.h"
 #include "common/StringUtil.h"
 #include "common/Console.h"
+#include "common/Error.h"
+#include "common/FileSystem.h"
 #include <cstring>
 
 ChdImage::ChdImage() = default;
@@ -14,10 +16,22 @@ bool ChdImage::Open(const std::string& path)
 {
     Close();
 
-    chd_error err = chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &m_chd);
+    // chd_open() uses a narrow fopen(), which on Windows cannot open a UTF-8 path with
+    // non-ASCII characters (e.g. a Japanese folder name). Open it with OpenCFile instead.
+    Error error;
+    m_fp = FileSystem::OpenCFile(path.c_str(), "rb", &error);
+    if (!m_fp) {
+        Console.ErrorFmt("{} failed to open file '{}': {}", __FUNCTION__, path, error.GetDescription());
+        return false;
+    }
+
+    chd_error err = chd_open_file(m_fp, CHD_OPEN_READ, nullptr, &m_chd);
 
     if (err != CHDERR_NONE) {
         Console.ErrorFmt("{} failed to open CHD: {}", __FUNCTION__, (int)err);
+        m_chd = nullptr;
+        std::fclose(m_fp);
+        m_fp = nullptr;
         return false;
     }
 
@@ -59,6 +73,11 @@ void ChdImage::Close()
     {
         chd_close(m_chd);
         m_chd = nullptr;
+    }
+    if (m_fp)
+    {
+        std::fclose(m_fp);
+        m_fp = nullptr;
     }
 
     m_hunkBuffer.clear();
