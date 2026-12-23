@@ -1491,6 +1491,15 @@ bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 				};
 				set_gun_port("USB1", lightgun);
 				set_gun_port("USB2", two_gun);
+				// A game can name the device it needs on USB1 with usb= in the [data] section of its
+				// .acgame, e.g. usb=UePcb for the UE PCB network board used for versus play.
+				// Lightgun games keep their GunCon2.
+				if (!lightgun)
+				{
+					const std::string usb1_type = INI.GetStringValue("data", "usb", "");
+					if (!usb1_type.empty())
+						Host::SetBaseStringSettingValue("USB1", "Type", usb1_type.c_str());
+				}
 				ACJV::SetMode(mode);
 				Console.WriteLn(Color_Green, "ACGAME: jvsmode=%s -> JVS device mode %d%s",
 					jvsmode.empty() ? "(derived from gameid)" : jvsmode.c_str(),

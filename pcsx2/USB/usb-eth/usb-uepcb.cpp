@@ -7,30 +7,39 @@
 #include "USB/usb-eth/usb-uepcb.h"
 #include "USB/USB.h"
 #include "common/Console.h"
+#include "common/ScopedGuard.h"
+#include "common/StringUtil.h"
+#include "Host.h"
 #include "StateWrapper.h"
-#include "IopMem.h" // runtime IOP-side patches for the game's network stack (see uepcb_handle_data)
+#include "IopMem.h" // runtime IOP-side patches for the game's network stack (see patch_network_stack)
 
-#include <cstring>
-#include <cstdio>
-#include <vector>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <random>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>  // SIO_UDP_CONNRESET
 #include <shellapi.h> // firewall rule elevation (ShellExecuteEx "runas")
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "shell32.lib")
 using socket_t = SOCKET;
 #define UEPCB_INVALID_SOCKET INVALID_SOCKET
 #else
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
@@ -64,41 +73,120 @@ namespace usb_uepcb
 	static const char* uepcb_strings[] = {
 		"", "Namco", "UE PCB", ""};
 
+	static constexpr int DEFAULT_PORT = 7500;
+	static constexpr u32 IOP_RAM_SIZE = 0x800000; // System 246/256 IOP RAM
+	static constexpr size_t IN_QUEUE_MAX = 4096;
+
+	// UDP wire format. Every build with the UDP transport uses the same format, so they can play together.
+	//   frame:     [0x00][flags][seq lo][seq hi][ethernet frame]  (flags bits 1-7 = sender id, see udp_sid)
+	//   peer list: [0x01][your sender id][count][count x (IPv4 address 4 bytes, port 2 bytes)], network byte order
+	//   keepalive: [0x55]
+	static constexpr u8 UDP_FRAME = 0x00;
+	static constexpr u8 UDP_PEERLIST = 0x01;
+	static constexpr u8 UDP_KEEPALIVE = 0x55;
+	static constexpr u8 HOST_SID = 127; // joins get 1-126 from the host
+
+	// Per-sender receive state for the UDP transport: duplicate detection and statistics for the log.
+	struct RxStream
+	{
+		std::vector<u32> ring; // the last 4096 sequence numbers, indexed by seq & 4095
+		u32 first = 0;
+		u32 last = 0;
+		u32 highest = 0;
+		u64 frames = 0;
+		u64 dups = 0;
+		u64 last_arrival_ms = 0;
+		u32 max_gap_ms = 0;
+	};
+
 	typedef struct UePcbState
 	{
 		USBDevice dev{};
 		USBDesc desc{};
 		USBDescDevice desc_dev{};
+		u32 usb_port = 0;
 
 		// AN986 chip register shadow. Reg 0x10-0x15 = MAC address.
 		u8 an986_regs[0x40] = {};
 		u8 eeprom_word = 0; // last EEPROM word selected via reg 0x20 write
-		// The AN986 driver splits ethernet frames larger than the 64-byte USB
-		// max packet size across multiple BULK OUT packets; accumulate until
-		// the frame is complete (length prefix) before forwarding.
+		u8 mii_phyaddr = 1; // PHY addr selected by the last reg 0x25 write
+		u8 mii_reg = 1;     // MII register selected by the last reg 0x25 write
+		bool init_done = false;       // reg 0x7C written = NIC setup complete
+		bool link_event_sent = false; // link-up interrupt already delivered once
+
+		// BULK OUT reassembly (see uepcb_handle_data).
 		std::vector<u8> tx_accum;
+		bool tx_skip = false; // bad length prefix: drop the rest of this transfer
+
+		// IOP-side network stack fixes (see patch_network_stack).
+		u32 token_count = 0;
+		u32 netif_at = 0; // offset of the netif MTU field in IOP RAM, 0 = not located yet
+		u8 netif_last_flags = 0xfe;
+		bool link_check_patched = false;
+		bool dispatch_gate_patched = false;
+
+		// Connection settings ([USB1] UePcb_*). UpdateSettings reconnects when they change.
+		struct NetConfig
+		{
+			std::string peer; // 1P's IP, empty = this PC is 1P
+			std::string bind; // 1P's listen address
+			int port = DEFAULT_PORT;
+			bool udp = true;
+			bool operator==(const NetConfig&) const = default;
+		};
+		NetConfig net_cfg;
+		NetConfig net_cfg_rejected; // last config ignored for an invalid IP (warn once)
 
 		// Netplay peer transport. Role: 1P = host (listens), 2P-4P = join
-		// (connect to the host). The host also acts as an N-way hub, flooding
+		// (connect to the host). The host also acts as an N-way hub, relaying
 		// every frame to all other peers, which handles both 2-player and
 		// 4-player games with one code path.
 		bool is_host = false;
+		bool udp = true;
 		u8 mac[6] = {0x00, 0x90, 0x2E, 0x11, 0x22, 0x33}; // this instance's NIC MAC
-		int peer_port = 7500;
+		std::atomic<u64> game_mac{0}; // MAC the game actually sends from, see remember_game_mac
+		int peer_port = DEFAULT_PORT;
 		std::string peer_ip; // join: host address to connect to
 		std::string bind_ip; // host: listen address
-		u8 mii_phyaddr = 1;  // PHY addr selected by the last reg 0x25 write
-		u8 mii_reg = 1;      // MII register selected by the last reg 0x25 write
-		bool init_done = false;       // reg 0x7C written = NIC setup complete
-		bool link_event_sent = false; // link-up interrupt already delivered once
 		std::mutex in_lock;
 		std::deque<std::vector<u8>> in_q; // inbound frames (already BULK IN framed)
-		std::mutex sock_lock;
-		socket_t listen_sock = UEPCB_INVALID_SOCKET;
 		std::thread peer_thread;
 		std::atomic<bool> peer_stop{false};
+
+		// TCP transport (UePcb_Udp = false).
+		std::mutex sock_lock;
+		socket_t listen_sock = UEPCB_INVALID_SOCKET;
 		std::mutex peers_lock;
 		std::vector<socket_t> peers; // host: all joined peers / join: 1 hub connection
+
+		// UDP transport (default). Each ethernet frame goes in one datagram, so a lost
+		// datagram costs only that frame, which the game's own TCP resends, as on a real
+		// network. A TCP tunnel holds back every later frame until the lost one is resent.
+		socket_t udp_sock = UEPCB_INVALID_SOCKET;
+		sockaddr_in udp_host{}; // join: the host's address
+		struct UdpPeer
+		{
+			sockaddr_in addr;
+			u64 last_ms; // host: last datagram from this peer / join: first direct frame (0 = none yet)
+			u8 sid;
+		};
+		std::mutex upeers_lock;
+		std::vector<UdpPeer> upeers; // host: peers learned from incoming datagrams
+		// Join: the other joins, from the host's peer list. Frames are also sent to them
+		// directly (one hop instead of two through the host); the copy relayed by the host
+		// is then dropped as a duplicate. Builds without this ignore the peer list.
+		std::mutex mesh_lock;
+		std::vector<UdpPeer> mesh_peers;
+		std::atomic<u64> udp_last_tx_ms{0};
+		u16 udp_seq = 0;
+		// Sender id, sent in the flags byte and part of the duplicate-detection key: frames
+		// with the same source MAC (broadcasts, or zero-MAC control frames) from different
+		// senders must not be taken as duplicates of each other. The host assigns the ids so
+		// they never collide.
+		std::atomic<u8> udp_sid{0};
+		u8 udp_next_sid = 1; // host: next id to assign
+		std::map<u64, RxStream> rx_streams; // transport thread only
+		u64 rx_last_log_ms = 0;
 	} UePcbState;
 
 	// ---------------- peer transport helpers ----------------
@@ -123,6 +211,19 @@ namespace usb_uepcb
 #endif
 	}
 
+	static u64 now_ms()
+	{
+		return static_cast<u64>(std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch())
+									.count());
+	}
+
+	static bool is_ipv4(const std::string& ip)
+	{
+		in_addr a{};
+		return inet_pton(AF_INET, ip.c_str(), &a) == 1;
+	}
+
 	// Role auto-detection: every PC enters the same "1P's IP" value; the PC
 	// whose own (non-loopback) local IP matches becomes the host. Detected by
 	// attempting to bind the address - bind succeeds only for local IPs.
@@ -143,6 +244,11 @@ namespace usb_uepcb
 		const bool local = (bind(t, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0);
 		sock_close(t);
 		return local;
+	}
+
+	static bool udp_addr_eq(const sockaddr_in& a, const sockaddr_in& b)
+	{
+		return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
 	}
 
 	static bool recv_exact(socket_t c, u8* buf, int len)
@@ -268,7 +374,7 @@ namespace usb_uepcb
 	static void push_in_q(UePcbState* s, std::vector<u8> v)
 	{
 		std::lock_guard<std::mutex> lk(s->in_lock);
-		if (s->in_q.size() >= 4096)
+		if (s->in_q.size() >= IN_QUEUE_MAX)
 			s->in_q.pop_front(); // drop-oldest
 		s->in_q.push_back(std::move(v));
 	}
@@ -283,9 +389,59 @@ namespace usb_uepcb
 		return true;
 	}
 
-	// Receive loop for one peer connection (join side). Wire format is
-	// [4-byte BE length][raw ethernet frame].
-	static void peer_recv_loop(UePcbState* s, socket_t conn)
+	static u64 mac_key(const u8* m)
+	{
+		u64 k = 0;
+		for (int i = 0; i < 6; i++)
+			k = (k << 8) | m[i];
+		return k;
+	}
+
+	// Our MAC: the one picked for this session, or the one the game actually uses (they
+	// differ after loading a savestate made in an earlier session, see remember_game_mac).
+	static bool is_my_mac(const UePcbState* s, const u8* m)
+	{
+		if (std::memcmp(m, s->mac, 6) == 0)
+			return true;
+		const u64 g = s->game_mac.load(std::memory_order_relaxed);
+		return g != 0 && mac_key(m) == g;
+	}
+
+	// The MAC is picked at random for every session and is not part of the savestate, so after
+	// loading a state from an earlier session the game keeps sending from the old MAC and the
+	// other players address their frames to it. Remember the source MAC of the frames the game
+	// sends so the RX filter accepts those frames. Only MACs this device can have handed out
+	// (Namco OUI, or the OUI of a MacHex override) are taken, never a garbled frame's contents.
+	static void remember_game_mac(UePcbState* s, const u8* eth)
+	{
+		static constexpr u8 namco_oui[3] = {0x00, 0x90, 0x2E};
+		const u8* src = eth + 6;
+		if (std::memcmp(src, namco_oui, 3) != 0 && std::memcmp(src, s->mac, 3) != 0)
+			return;
+		const u64 key = mac_key(src);
+		if (s->game_mac.exchange(key, std::memory_order_relaxed) != key && std::memcmp(src, s->mac, 6) != 0)
+		{
+			Console.WriteLn("UePCB: the game uses MAC %02x:%02x:%02x:%02x:%02x:%02x (savestate from an earlier session), "
+							"accepting frames sent to it",
+				src[0], src[1], src[2], src[3], src[4], src[5]);
+		}
+	}
+
+	// Hand a received frame to the game, filtered like a real NIC does: only frames sent to
+	// our MAC, broadcast or multicast. The host relays every frame to every player, so with
+	// 3-4 players most unicast frames are for someone else and would only load the game's
+	// network stack.
+	static void deliver_rx(UePcbState* s, const u8* eth, int len)
+	{
+		if (len >= 14 && ((eth[0] & 0x01) != 0 || is_my_mac(s, eth)))
+			push_in_q(s, to_bulkin(eth, len));
+	}
+
+	// ---------------- TCP transport ----------------
+	// Wire format: [4-byte BE length][raw ethernet frame].
+
+	// Receive loop for one peer connection (join side).
+	static void tcp_recv_loop(UePcbState* s, socket_t conn)
 	{
 		while (!s->peer_stop)
 		{
@@ -298,19 +454,19 @@ namespace usb_uepcb
 			std::vector<u8> eth(ln);
 			if (!recv_exact(conn, eth.data(), ln))
 				break;
-			push_in_q(s, to_bulkin(eth.data(), static_cast<int>(eth.size())));
+			deliver_rx(s, eth.data(), static_cast<int>(eth.size()));
 		}
 	}
 
-	// Send a raw ethernet frame to every connected peer.
-	static void peer_send_all(UePcbState* s, const u8* eth, int len)
+	// Send a raw ethernet frame to every connected peer, except `skip`.
+	static void tcp_send_all(UePcbState* s, const u8* eth, int len, socket_t skip = UEPCB_INVALID_SOCKET)
 	{
 		const u8 hdr[4] = {static_cast<u8>((len >> 24) & 0xFF), static_cast<u8>((len >> 16) & 0xFF),
 			static_cast<u8>((len >> 8) & 0xFF), static_cast<u8>(len & 0xFF)};
 		std::lock_guard<std::mutex> lk(s->peers_lock);
 		for (socket_t p : s->peers)
 		{
-			if (p != UEPCB_INVALID_SOCKET)
+			if (p != skip && p != UEPCB_INVALID_SOCKET)
 			{
 				send_exact(p, hdr, 4);
 				send_exact(p, eth, len);
@@ -318,7 +474,7 @@ namespace usb_uepcb
 		}
 	}
 
-	static void hub_remove(UePcbState* s, socket_t p)
+	static void tcp_remove_peer(UePcbState* s, socket_t p)
 	{
 		std::lock_guard<std::mutex> lk(s->peers_lock);
 		for (auto it = s->peers.begin(); it != s->peers.end(); ++it)
@@ -332,24 +488,8 @@ namespace usb_uepcb
 		sock_close(p);
 	}
 
-	// Host relays a received frame to every peer except the sender (dumb L2 hub).
-	static void hub_flood(UePcbState* s, socket_t src, const u8* eth, int len)
-	{
-		const u8 hdr[4] = {static_cast<u8>((len >> 24) & 0xFF), static_cast<u8>((len >> 16) & 0xFF),
-			static_cast<u8>((len >> 8) & 0xFF), static_cast<u8>(len & 0xFF)};
-		std::lock_guard<std::mutex> lk(s->peers_lock);
-		for (socket_t p : s->peers)
-		{
-			if (p != src && p != UEPCB_INVALID_SOCKET)
-			{
-				send_exact(p, hdr, 4);
-				send_exact(p, eth, len);
-			}
-		}
-	}
-
 	// Join side: keep one connection to the host, reconnecting every ~2s.
-	static void hub_join_loop(UePcbState* s)
+	static void tcp_join_loop(UePcbState* s)
 	{
 		while (!s->peer_stop)
 		{
@@ -372,8 +512,8 @@ namespace usb_uepcb
 						std::lock_guard<std::mutex> lk(s->in_lock);
 						s->in_q.clear();
 					}
-					Console.WriteLn("UePCB: netplay JOIN connected %s:%d", s->peer_ip.c_str(), s->peer_port);
-					peer_recv_loop(s, conn);
+					Console.WriteLn("UePCB: netplay (TCP) connected to %s:%d", s->peer_ip.c_str(), s->peer_port);
+					tcp_recv_loop(s, conn);
 					{
 						std::lock_guard<std::mutex> lk(s->peers_lock);
 						if (!s->peers.empty())
@@ -392,9 +532,9 @@ namespace usb_uepcb
 	}
 
 	// Host side: select-based accept/receive loop. Every received frame goes
-	// to our own inbound queue (the host is a player too) and is flooded to
+	// to our own inbound queue (the host is a player too) and is relayed to
 	// all other peers.
-	static void hub_host_loop(UePcbState* s)
+	static void tcp_host_loop(UePcbState* s)
 	{
 		socket_t ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 		if (ls == UEPCB_INVALID_SOCKET)
@@ -407,7 +547,7 @@ namespace usb_uepcb
 		inet_pton(AF_INET, s->bind_ip.c_str(), &a.sin_addr);
 		if (bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0)
 		{
-			Console.Error("UePCB: netplay host bind %s:%d FAILED", s->bind_ip.c_str(), s->peer_port);
+			Console.Error("UePCB: netplay (TCP) host bind %s:%d FAILED", s->bind_ip.c_str(), s->peer_port);
 			sock_close(ls);
 			return;
 		}
@@ -416,7 +556,7 @@ namespace usb_uepcb
 			std::lock_guard<std::mutex> lk(s->sock_lock);
 			s->listen_sock = ls;
 		}
-		Console.WriteLn("UePCB: netplay HOST listening %s:%d", s->bind_ip.c_str(), s->peer_port);
+		Console.WriteLn("UePCB: netplay (TCP) host listening on %s:%d", s->bind_ip.c_str(), s->peer_port);
 		while (!s->peer_stop)
 		{
 			fd_set rf;
@@ -451,7 +591,7 @@ namespace usb_uepcb
 						s->peers.push_back(conn);
 						cnt = s->peers.size();
 					}
-					Console.WriteLn("UePCB: netplay peer connected (%d total)", static_cast<int>(cnt));
+					Console.WriteLn("UePCB: netplay (TCP) peer connected (%d total)", static_cast<int>(cnt));
 				}
 			}
 			std::vector<socket_t> snap;
@@ -466,23 +606,23 @@ namespace usb_uepcb
 				u8 hdr[4];
 				if (!recv_exact(p, hdr, 4))
 				{
-					hub_remove(s, p);
+					tcp_remove_peer(s, p);
 					continue;
 				}
 				const u32 ln = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
 				if (ln < 14 || ln > 2048)
 				{
-					hub_remove(s, p);
+					tcp_remove_peer(s, p);
 					continue;
 				}
 				std::vector<u8> eth(ln);
 				if (!recv_exact(p, eth.data(), ln))
 				{
-					hub_remove(s, p);
+					tcp_remove_peer(s, p);
 					continue;
 				}
-				push_in_q(s, to_bulkin(eth.data(), static_cast<int>(ln))); // our own RX
-				hub_flood(s, p, eth.data(), static_cast<int>(ln));         // relay to others
+				deliver_rx(s, eth.data(), static_cast<int>(ln));      // our own RX
+				tcp_send_all(s, eth.data(), static_cast<int>(ln), p); // relay to the others
 			}
 		}
 		std::lock_guard<std::mutex> lk(s->peers_lock);
@@ -492,17 +632,356 @@ namespace usb_uepcb
 		s->peers.clear();
 	}
 
-	static void peer_thread_main(UePcbState* s)
+	static void tcp_thread_main(UePcbState* s)
 	{
 		wsa_ensure();
 		if (s->is_host)
-			hub_host_loop(s);
+			tcp_host_loop(s);
 		else
-			hub_join_loop(s);
+			tcp_join_loop(s);
+	}
+
+	// ---------------- UDP transport ----------------
+	static void udp_send_to(socket_t us, const u8* buf, int len, const sockaddr_in& to)
+	{
+		sendto(us, reinterpret_cast<const char*>(buf), len, 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+	}
+
+	// Send a frame the game transmitted: the host sends it to every peer, a join to the
+	// host and directly to the other joins.
+	static void udp_send_frame(UePcbState* s, const u8* eth, int len)
+	{
+		const socket_t us = s->udp_sock;
+		if (us == UEPCB_INVALID_SOCKET)
+			return;
+		u8 pkt[2048];
+		if (len + 4 > static_cast<int>(sizeof(pkt)))
+			return;
+		const u16 seq = s->udp_seq++;
+		pkt[0] = UDP_FRAME;
+		pkt[1] = static_cast<u8>(s->udp_sid.load(std::memory_order_relaxed) << 1);
+		pkt[2] = static_cast<u8>(seq & 0xFF);
+		pkt[3] = static_cast<u8>(seq >> 8);
+		std::memcpy(pkt + 4, eth, len);
+		if (s->is_host)
+		{
+			std::lock_guard<std::mutex> lk(s->upeers_lock);
+			for (const auto& p : s->upeers)
+				udp_send_to(us, pkt, len + 4, p.addr);
+		}
+		else
+		{
+			udp_send_to(us, pkt, len + 4, s->udp_host);
+			std::lock_guard<std::mutex> lk(s->mesh_lock);
+			for (const auto& p : s->mesh_peers)
+				udp_send_to(us, pkt, len + 4, p.addr);
+		}
+		s->udp_last_tx_ms = now_ms();
+	}
+
+	// Track a received frame per sender. Returns true if it is a duplicate: a join gets the
+	// frames of the other joins twice, directly and relayed by the host; only the first copy
+	// goes to the game. Also logs gaps and a summary every 30 seconds (useful when a player
+	// reports stutter: a gap shows which sender stopped and for how long).
+	static bool udp_track_rx(UePcbState* s, const u8* eth, int len, u8 flags, u16 seq, u64 now)
+	{
+		if (len < 12)
+			return false;
+		u64 src = 0;
+		std::memcpy(&src, eth + 6, 6);
+		const u64 key = src | (static_cast<u64>((flags >> 1) & 0x7F) << 48);
+		// Frames from a broadcast or zero source MAC are always delivered. A duplicate is
+		// harmless to the game (it happens on real networks too); dropping a frame is not.
+		const bool dedupable = (eth[6] & 1) == 0 && src != 0;
+		auto [it, inserted] = s->rx_streams.try_emplace(key);
+		RxStream& st = it->second;
+		u32 vseq;
+		if (inserted)
+		{
+			st.ring.assign(4096, 0xFFFFFFFFu);
+			vseq = seq;
+			st.first = st.highest = vseq;
+		}
+		else
+		{
+			vseq = st.last + static_cast<s16>(seq - static_cast<u16>(st.last)); // extend to 32 bits
+			if (vseq > st.highest)
+				st.highest = vseq;
+		}
+		st.last = vseq;
+
+		bool dup = false;
+		u32& slot = st.ring[vseq & 4095];
+		if (slot == vseq)
+		{
+			st.dups++;
+			dup = true;
+		}
+		else
+		{
+			slot = vseq;
+			st.frames++;
+			if (st.last_arrival_ms)
+			{
+				const u32 gap = static_cast<u32>(now - st.last_arrival_ms);
+				if (gap > st.max_gap_ms)
+					st.max_gap_ms = gap;
+				// Between rounds the game itself sends only every ~100 ms, so 120 ms keeps
+				// this quiet unless something actually stalled.
+				if (gap > 120 && st.frames > 500)
+					Console.WriteLn("UePCB: no frames from sender %u (MAC ..%02x:%02x) for %u ms",
+						static_cast<unsigned>((key >> 48) & 0x7F), static_cast<unsigned>((key >> 32) & 0xFF),
+						static_cast<unsigned>((key >> 40) & 0xFF), gap);
+			}
+			st.last_arrival_ms = now;
+		}
+
+		if (now - s->rx_last_log_ms > 30000)
+		{
+			s->rx_last_log_ms = now;
+			for (auto& [k, v] : s->rx_streams)
+			{
+				const s64 lost = static_cast<s64>(v.highest - v.first + 1) - static_cast<s64>(v.frames);
+				Console.WriteLn("UePCB: rx sender %u (MAC ..%02x:%02x): frames=%llu duplicates=%llu lost=%lld max gap=%u ms",
+					static_cast<unsigned>((k >> 48) & 0x7F), static_cast<unsigned>((k >> 32) & 0xFF),
+					static_cast<unsigned>((k >> 40) & 0xFF), v.frames, v.dups, lost, v.max_gap_ms);
+				v.max_gap_ms = 0;
+			}
+		}
+		return dup && dedupable;
+	}
+
+	// Host: send every join the list of the other peers, with the join's own sender id.
+	static void udp_send_peerlists(UePcbState* s)
+	{
+		std::lock_guard<std::mutex> lk(s->upeers_lock);
+		for (const auto& dst : s->upeers)
+		{
+			u8 pl[3 + 6 * 8];
+			int cnt = 0;
+			for (const auto& p : s->upeers)
+			{
+				if (cnt >= 8 || udp_addr_eq(p.addr, dst.addr))
+					continue;
+				std::memcpy(pl + 3 + cnt * 6, &p.addr.sin_addr.s_addr, 4);
+				std::memcpy(pl + 3 + cnt * 6 + 4, &p.addr.sin_port, 2);
+				cnt++;
+			}
+			pl[0] = UDP_PEERLIST;
+			pl[1] = dst.sid;
+			pl[2] = static_cast<u8>(cnt);
+			udp_send_to(s->udp_sock, pl, 3 + cnt * 6, dst.addr);
+		}
+	}
+
+	// Host: register the sender of a datagram. Returns true for a new peer.
+	static bool udp_learn_peer(UePcbState* s, const sockaddr_in& src, u64 now)
+	{
+		std::lock_guard<std::mutex> lk(s->upeers_lock);
+		bool known = false;
+		for (auto& p : s->upeers)
+		{
+			if (udp_addr_eq(p.addr, src))
+			{
+				p.last_ms = now;
+				known = true;
+				break;
+			}
+		}
+		if (!known)
+		{
+			const u8 sid = s->udp_next_sid;
+			s->udp_next_sid = (s->udp_next_sid >= 126) ? 1 : (s->udp_next_sid + 1);
+			s->upeers.push_back({src, now, sid});
+			char ip[64] = {};
+			inet_ntop(AF_INET, &src.sin_addr, ip, sizeof(ip));
+			Console.WriteLn("UePCB: netplay (UDP) peer %s:%u joined (%d total), sender id %u", ip,
+				static_cast<unsigned>(ntohs(src.sin_port)), static_cast<int>(s->upeers.size()),
+				static_cast<unsigned>(sid));
+		}
+		// Forget peers silent for 60 s (a restarted join comes back from a new port).
+		for (auto it = s->upeers.begin(); it != s->upeers.end();)
+		{
+			if (now - it->last_ms > 60000 && !udp_addr_eq(it->addr, src))
+				it = s->upeers.erase(it);
+			else
+				++it;
+		}
+		return !known;
+	}
+
+	// Join: take the peer list from the host (it replaces the previous one).
+	static void udp_take_peerlist(UePcbState* s, const u8* buf, int n)
+	{
+		if (buf[1] >= 1 && buf[1] <= 126 && s->udp_sid.load(std::memory_order_relaxed) != buf[1])
+		{
+			s->udp_sid = buf[1];
+			Console.WriteLn("UePCB: netplay (UDP) sender id %u assigned by the host", static_cast<unsigned>(buf[1]));
+		}
+		const int cnt = std::min<int>(buf[2], (n - 3) / 6);
+		std::lock_guard<std::mutex> lk(s->mesh_lock);
+		bool changed = (cnt != static_cast<int>(s->mesh_peers.size()));
+		std::vector<UePcbState::UdpPeer> list;
+		for (int i = 0; i < cnt; i++)
+		{
+			sockaddr_in pa{};
+			pa.sin_family = AF_INET;
+			std::memcpy(&pa.sin_addr.s_addr, buf + 3 + i * 6, 4);
+			std::memcpy(&pa.sin_port, buf + 3 + i * 6 + 4, 2);
+			UePcbState::UdpPeer np{pa, 0, 0};
+			bool exists = false;
+			for (const auto& op : s->mesh_peers)
+			{
+				if (udp_addr_eq(op.addr, pa))
+				{
+					exists = true;
+					np.last_ms = op.last_ms;
+					break;
+				}
+			}
+			changed |= !exists;
+			list.push_back(np);
+		}
+		if (changed)
+			Console.WriteLn("UePCB: netplay (UDP) %d other join(s) to send to directly", cnt);
+		s->mesh_peers.swap(list);
+	}
+
+	// Join: the first frame that arrives directly from another join shows that the direct link works.
+	static void udp_note_direct_rx(UePcbState* s, const sockaddr_in& src, u64 now)
+	{
+		std::lock_guard<std::mutex> lk(s->mesh_lock);
+		for (auto& p : s->mesh_peers)
+		{
+			if (udp_addr_eq(p.addr, src) && p.last_ms == 0)
+			{
+				p.last_ms = now;
+				char ip[64] = {};
+				inet_ntop(AF_INET, &src.sin_addr, ip, sizeof(ip));
+				Console.WriteLn("UePCB: netplay (UDP) direct link from %s:%u is up", ip,
+					static_cast<unsigned>(ntohs(src.sin_port)));
+				break;
+			}
+		}
+	}
+
+	// Join: keepalive to the host (keeps the host's peer entry and any NAT mapping alive) and to
+	// the other joins (sending in both directions opens stateful firewalls/NAT for the direct link).
+	static void udp_send_keepalives(UePcbState* s, u64 now)
+	{
+		const u8 ka = UDP_KEEPALIVE;
+		udp_send_to(s->udp_sock, &ka, 1, s->udp_host);
+		std::lock_guard<std::mutex> lk(s->mesh_lock);
+		for (const auto& p : s->mesh_peers)
+			udp_send_to(s->udp_sock, &ka, 1, p.addr);
+		s->udp_last_tx_ms = now;
+	}
+
+	static void udp_thread_main(UePcbState* s)
+	{
+		const socket_t us = s->udp_sock;
+		u8 buf[2048];
+		u64 last_peerlist_ms = 0;
+		while (!s->peer_stop)
+		{
+			sockaddr_in src{};
+			socklen_t sl = sizeof(src);
+			const int n = recvfrom(us, reinterpret_cast<char*>(buf), sizeof(buf), 0, reinterpret_cast<sockaddr*>(&src), &sl);
+			const u64 now = now_ms();
+			if (!s->is_host && now - s->udp_last_tx_ms > 1000)
+				udp_send_keepalives(s, now);
+			if (n <= 0)
+				continue; // timeout (500 ms, to check peer_stop) or a benign error
+
+			if (s->is_host)
+			{
+				// Peer lists: right away for a new peer, then every 2 s (in case one is lost).
+				if (udp_learn_peer(s, src, now) || now - last_peerlist_ms > 2000)
+				{
+					last_peerlist_ms = now;
+					udp_send_peerlists(s);
+				}
+			}
+			else if (buf[0] == UDP_PEERLIST && n >= 3)
+			{
+				udp_take_peerlist(s, buf, n);
+				continue;
+			}
+
+			if (n < 4 + 14 || buf[0] != UDP_FRAME)
+				continue; // keepalive or unknown
+			const u8* eth = buf + 4;
+			const int len = n - 4;
+			const bool dup = udp_track_rx(s, eth, len, buf[1], static_cast<u16>(buf[2] | (buf[3] << 8)), now);
+			if (!s->is_host && !udp_addr_eq(src, s->udp_host))
+				udp_note_direct_rx(s, src, now);
+			if (!dup)
+				deliver_rx(s, eth, len);
+			if (s->is_host)
+			{
+				// Relay to everyone but the sender, header included (the sender id stays).
+				std::lock_guard<std::mutex> lk(s->upeers_lock);
+				for (const auto& p : s->upeers)
+				{
+					if (!udp_addr_eq(p.addr, src))
+						udp_send_to(us, buf, n, p.addr);
+				}
+			}
+		}
+	}
+
+	static bool udp_open(UePcbState* s)
+	{
+		wsa_ensure();
+		socket_t us = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+		if (us == UEPCB_INVALID_SOCKET)
+			return false;
+#ifdef _WIN32
+		// Without this, recvfrom fails with WSAECONNRESET after a datagram to a closed port
+		// (a peer that left), which would disturb the receive loop.
+		BOOL report = FALSE;
+		DWORD got = 0;
+		WSAIoctl(us, SIO_UDP_CONNRESET, &report, sizeof(report), nullptr, 0, &got, nullptr, nullptr);
+		DWORD timeout = 500;
+#else
+		timeval timeout{0, 500000};
+#endif
+		setsockopt(us, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+		// 4 MB buffers: with the default 64 KB, a short stall of the emulator thread (GS, shader
+		// compiles) overflowed them and lost ~0.3% of the frames, each costing a game TCP resend.
+		const int bufsz = 4 * 1024 * 1024;
+		setsockopt(us, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufsz), sizeof(bufsz));
+		setsockopt(us, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&bufsz), sizeof(bufsz));
+
+		sockaddr_in a{};
+		a.sin_family = AF_INET;
+		if (s->is_host)
+		{
+			a.sin_port = htons(static_cast<u16>(s->peer_port));
+			inet_pton(AF_INET, s->bind_ip.c_str(), &a.sin_addr);
+			if (bind(us, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0)
+			{
+				Console.Error("UePCB: netplay (UDP) host bind %s:%d FAILED", s->bind_ip.c_str(), s->peer_port);
+				sock_close(us);
+				return false;
+			}
+		}
+		else
+		{
+			bind(us, reinterpret_cast<sockaddr*>(&a), sizeof(a)); // any local port
+			s->udp_host = {};
+			s->udp_host.sin_family = AF_INET;
+			s->udp_host.sin_port = htons(static_cast<u16>(s->peer_port));
+			inet_pton(AF_INET, s->peer_ip.c_str(), &s->udp_host.sin_addr);
+		}
+		s->udp_sock = us;
+		if (!s->is_host)
+			udp_send_keepalives(s, now_ms()); // say hello right away
+		return true;
 	}
 
 #ifdef _WIN32
-	// Host side: allow the netplay TCP port through Windows Firewall. Checks
+	// Host side: allow the netplay port through Windows Firewall. Checks
 	// for the rule first so the UAC prompt appears only once; the rule
 	// persists across sessions.
 	static bool fw_rule_exists(const char* rule)
@@ -525,16 +1004,16 @@ namespace usb_uepcb
 		return code == 0; // netsh exits 0 if the rule exists
 	}
 
-	static void open_firewall_port(int port)
+	static void open_firewall_port(int port, bool udp)
 	{
 		char rule[64];
-		std::snprintf(rule, sizeof(rule), "uepcb-netplay-%d", port);
+		std::snprintf(rule, sizeof(rule), udp ? "uepcb-netplay-udp-%d" : "uepcb-netplay-%d", port);
 		if (fw_rule_exists(rule))
 			return;
 		char params[256];
 		std::snprintf(params, sizeof(params),
-			"advfirewall firewall add rule name=\"%s\" dir=in action=allow protocol=TCP localport=%d",
-			rule, port);
+			"advfirewall firewall add rule name=\"%s\" dir=in action=allow protocol=%s localport=%d",
+			rule, udp ? "UDP" : "TCP", port);
 		SHELLEXECUTEINFOA sei{};
 		sei.cbSize = sizeof(sei);
 		sei.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -546,12 +1025,247 @@ namespace usb_uepcb
 		{
 			WaitForSingleObject(sei.hProcess, 15000);
 			CloseHandle(sei.hProcess);
-			Console.WriteLn("UePCB: firewall inbound allow rule added for TCP %d", port);
+			Console.WriteLn("UePCB: firewall inbound allow rule added for %s %d", udp ? "UDP" : "TCP", port);
 		}
 		else
-			Console.Warning("UePCB: firewall rule declined/failed - allow TCP %d manually if joins can't connect", port);
+			Console.Warning("UePCB: firewall rule declined/failed - allow %s %d manually if joins can't connect",
+				udp ? "UDP" : "TCP", port);
+	}
+
+	// Windows 11 throttles background processes (EcoQoS) and ignores their timer resolution
+	// requests. With two instances on one PC, the one without focus then sleeps ~100 ms in its
+	// frame limiter now and then, and since the game waits for every player, all of them stall.
+	// Opt this process out (no privileges needed).
+	static void disable_power_throttling()
+	{
+#ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+#define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
+#endif
+		static bool done = false;
+		if (done)
+			return;
+		done = true;
+		PROCESS_POWER_THROTTLING_STATE pt{};
+		pt.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+		pt.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+		pt.StateMask = 0;
+		if (!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &pt, sizeof(pt)))
+			Console.Warning("UePCB: could not opt out of power throttling");
 	}
 #endif
+
+	// ---------------- transport control ----------------
+	static void send_frame(UePcbState* s, const u8* eth, int len)
+	{
+		if (s->udp)
+			udp_send_frame(s, eth, len);
+		else
+			tcp_send_all(s, eth, len);
+	}
+
+	static void start_transport(UePcbState* s)
+	{
+		s->peer_stop = false;
+		if (s->udp)
+		{
+			if (!udp_open(s))
+				return;
+			s->peer_thread = std::thread(udp_thread_main, s);
+		}
+		else
+			s->peer_thread = std::thread(tcp_thread_main, s);
+		Console.WriteLn("UePCB: netplay %s over %s, %s %s:%d, MAC %02x:%02x:%02x:%02x:%02x:%02x",
+			s->is_host ? "1P (host)" : "2P-4P (join)", s->udp ? "UDP" : "TCP", s->is_host ? "listening on" : "1P at",
+			s->is_host ? s->bind_ip.c_str() : s->peer_ip.c_str(), s->peer_port,
+			s->mac[0], s->mac[1], s->mac[2], s->mac[3], s->mac[4], s->mac[5]);
+	}
+
+	static void stop_transport(UePcbState* s)
+	{
+		s->peer_stop = true;
+		{
+			// Close the TCP sockets to unblock accept/recv.
+			std::lock_guard<std::mutex> lk(s->sock_lock);
+			if (s->listen_sock != UEPCB_INVALID_SOCKET)
+			{
+				sock_close(s->listen_sock);
+				s->listen_sock = UEPCB_INVALID_SOCKET;
+			}
+		}
+		{
+			std::lock_guard<std::mutex> lk(s->peers_lock);
+			for (socket_t p : s->peers)
+				if (p != UEPCB_INVALID_SOCKET)
+					sock_close(p);
+			s->peers.clear();
+		}
+		if (s->peer_thread.joinable())
+			s->peer_thread.join(); // the UDP thread sees peer_stop within its 500 ms receive timeout
+		if (s->udp_sock != UEPCB_INVALID_SOCKET)
+		{
+			sock_close(s->udp_sock);
+			s->udp_sock = UEPCB_INVALID_SOCKET;
+		}
+	}
+
+	// Read the connection settings. Whitespace around an IP (easily pasted in) is ignored.
+	static UePcbState::NetConfig read_net_config(SettingsInterface& si, u32 port, const char* devname)
+	{
+		UePcbState::NetConfig c;
+		c.peer = StringUtil::StripWhitespace(USB::GetConfigString(si, port, devname, "PeerIP", ""));
+		if (c.peer == "0.0.0.0")
+			c.peer.clear();
+		c.bind = StringUtil::StripWhitespace(USB::GetConfigString(si, port, devname, "BindIP", "0.0.0.0"));
+		c.port = USB::GetConfigInt(si, port, devname, "Port", DEFAULT_PORT);
+		c.udp = USB::GetConfigBool(si, port, devname, "Udp", true);
+		return c;
+	}
+
+	// Role: blank PeerIP (or our own IP, see ip_is_own) = 1P/host; anything else = 2P-4P/join.
+	static void apply_net_config(UePcbState* s, const UePcbState::NetConfig& c)
+	{
+		s->net_cfg = c;
+		s->udp = c.udp;
+		s->peer_port = c.port;
+		s->is_host = c.peer.empty() || ip_is_own(c.peer);
+		if (s->is_host)
+		{
+			s->bind_ip = c.bind;
+#ifdef _WIN32
+			open_firewall_port(s->peer_port, s->udp);
+#endif
+		}
+		else
+			s->peer_ip = c.peer;
+		// A join uses a random sender id until the host assigns one (right after connecting).
+		static std::mt19937 rng(std::random_device{}());
+		s->udp_sid = s->is_host ? HOST_SID : static_cast<u8>((rng() % 126) + 1);
+	}
+
+	// ---------------- IOP-side fixes for the game's network stack ----------------
+	// The stock AVE-TCP/AN986 stack was written for real hardware and has a few behaviors that
+	// break under emulation (verified against both a real cabinet and emu-vs-emu sessions).
+	// Called every 64 USB tokens.
+	static void patch_network_stack(UePcbState* s)
+	{
+		u8* m = iopMem->Main;
+
+		// 1. avetcp's netif. Located by its layout around the MTU field (k): flags @-2,
+		//    MTU 1500 @+0, IP 192.168.0.x @+2, broadcast @+6, net 192.168.0.0 @+10,
+		//    mask 255.255.255.0 @+14, hwaddr length 6 @+20, MAC (Namco OUI 00:90:2e) @+22.
+		//    Once found, the position is kept and only re-checked, so IOP RAM is not
+		//    scanned again (a full scan takes several ms).
+		const auto is_netif = [m](u32 k) {
+			return m[k] == 0xdc && m[k + 1] == 0x05
+				&& m[k + 2] == 0xc0 && m[k + 3] == 0xa8 && m[k + 4] == 0x00
+				&& m[k + 10] == 0xc0 && m[k + 11] == 0xa8 && m[k + 12] == 0x00 && m[k + 13] == 0x00
+				&& m[k + 14] == 0xff && m[k + 15] == 0xff && m[k + 16] == 0xff && m[k + 17] == 0x00
+				&& m[k + 20] == 0x06 && m[k + 22] == 0x00 && m[k + 23] == 0x90 && m[k + 24] == 0x2e;
+		};
+		if (s->netif_at && !is_netif(s->netif_at))
+			s->netif_at = 0; // gone (network re-init): look again
+		if (!s->netif_at)
+		{
+			for (u32 k = 2; k + 28 <= IOP_RAM_SIZE; k++)
+			{
+				const u8* p = static_cast<const u8*>(std::memchr(m + k, 0xdc, IOP_RAM_SIZE - 28 - k));
+				if (!p)
+					break;
+				k = static_cast<u32>(p - m);
+				if (is_netif(k))
+				{
+					s->netif_at = k;
+					Console.WriteLn("UePCB: netif 192.168.0.%u located @ IOP 0x%x", static_cast<unsigned>(m[k + 5]), k - 2);
+					break;
+				}
+			}
+		}
+		// The fixes apply to the netif with IP 192.168.0.1 only. That is the cabinet the
+		// other players connect to; the stack of the other cabinets works without them.
+		if (s->netif_at && m[s->netif_at + 5] == 0x01)
+		{
+			const u32 k = s->netif_at;
+			const u8 fl = m[k - 2];
+			if (fl != s->netif_last_flags)
+			{
+				s->netif_last_flags = fl;
+				Console.WriteLn("UePCB: netif flags=0x%02x %s", fl, (fl & 0x04) ? "LINK_UP" : "(no LINK_UP)");
+			}
+			// NETIF_FLAG_LINK_UP (0x04) never gets set, because the link-up event path relies
+			// on real PHY interrupts. AVE-TCP checks this flag per received frame and silently
+			// drops everything (including the peer's TCP SYN) while it's clear.
+			if (!(fl & 0x04))
+			{
+				m[k - 2] |= 0x04;
+				Console.WriteLn("UePCB: netif flags forced LINK_UP (0x%02x->0x%02x)", fl, m[k - 2]);
+			}
+			// avetcp leaves the netif broadcast address as 255.255.255.255. Its destination-IP
+			// classifier tests (first_octet & 1), which misclassifies every unicast destination
+			// as broadcast and drops inbound SYNs before the TCP state machine. Rewriting it to
+			// the subnet broadcast (net | ~mask) fixes classification. (Play!'s Iop_NetDev
+			// applied the same fix for the same IRX.)
+			if (m[k + 6] == 0xff && m[k + 7] == 0xff && m[k + 8] == 0xff && m[k + 9] == 0xff)
+			{
+				u8 bc[4];
+				for (int i = 0; i < 4; i++)
+					bc[i] = m[k + 10 + i] | (u8)~m[k + 14 + i];
+				if (!(bc[0] == 0xff && bc[1] == 0xff && bc[2] == 0xff && bc[3] == 0xff))
+				{
+					for (int i = 0; i < 4; i++)
+						m[k + 6 + i] = bc[i];
+					Console.WriteLn("UePCB: netif bcast fix 255.255.255.255 -> %u.%u.%u.%u", bc[0], bc[1], bc[2], bc[3]);
+				}
+			}
+		}
+
+		// Code patches, found by their instruction sequence (word aligned, as all MIPS code).
+		const auto find_code = [m](const u8* pat, u32 len) -> u32 {
+			u32 first;
+			std::memcpy(&first, pat, 4);
+			for (u32 k = 0; k + len <= IOP_RAM_SIZE; k += 4)
+			{
+				u32 w;
+				std::memcpy(&w, m + k, 4);
+				if (w == first && std::memcmp(m + k, pat, len) == 0)
+					return k;
+			}
+			return 0;
+		};
+
+		// 2. AN986.IRX link check: the driver's link establishment routine SKIPS the "wait for
+		//    link and mark device up" path when the BMSR link bit is already set at first read
+		//    (it expects to observe a down->up transition on real hardware). Since our PHY
+		//    reports link-up from the start, nop the branch so the driver still runs the
+		//    establishment path and marks the device link-up.
+		//      andi v0,v0,4 / bnez v0,+skip / addiu v0,zero,0xa
+		if (!s->link_check_patched)
+		{
+			static const u8 pat[12] = {0x04, 0x00, 0x42, 0x30, 0x15, 0x00, 0x40, 0x14, 0x0a, 0x00, 0x02, 0x24};
+			if (const u32 k = find_code(pat, sizeof(pat)))
+			{
+				std::memset(m + k + 4, 0, 4); // bnez -> nop
+				s->link_check_patched = true;
+				Console.WriteLn("UePCB: AN986 link-check patched @ IOP 0x%x", k);
+			}
+		}
+
+		// 3. AVE-TCP RX dispatch gate: the RX dispatcher drops every frame unless the netif's
+		//    state field equals 1, and the AN986 glue never reliably sets it under emulation.
+		//    Nop the branch so frames always proceed to the ethertype dispatch
+		//    (IP -> ip_input -> tcp_input). The branch offset is relative, so the match is
+		//    load-address independent.
+		if (!s->dispatch_gate_patched)
+		{
+			static const u8 pat[16] = {0x04, 0x1a, 0x63, 0x94, 0x01, 0x00, 0x02, 0x24,
+				0x30, 0x00, 0xbf, 0xaf, 0x32, 0x00, 0x62, 0x14};
+			if (const u32 k = find_code(pat, sizeof(pat)))
+			{
+				std::memset(m + k + 12, 0, 4); // bne -> nop
+				s->dispatch_gate_patched = true;
+				Console.WriteLn("UePCB: RX dispatch state-gate patched @ IOP 0x%x", k + 12);
+			}
+		}
+	}
 
 	// ---------------- USB handlers ----------------
 	static void uepcb_handle_reset(USBDevice* dev)
@@ -559,6 +1273,8 @@ namespace usb_uepcb
 		UePcbState* s = USB_CONTAINER_OF(dev, UePcbState, dev);
 		std::memset(s->an986_regs, 0, sizeof(s->an986_regs));
 		std::memcpy(s->an986_regs + 0x10, s->mac, 6); // MAC regs
+		s->tx_accum.clear();
+		s->tx_skip = false;
 	}
 
 	static void uepcb_handle_control(USBDevice* dev, USBPacket* p, int request,
@@ -647,156 +1363,56 @@ namespace usb_uepcb
 		UePcbState* s = USB_CONTAINER_OF(dev, UePcbState, dev);
 		const u8 ep = p->ep->nr;
 
-		// ---- Runtime IOP-side fixes for the game's network stack ----
-		// The stock AVE-TCP/AN986 stack was written for real hardware and has
-		// two behaviors that break under emulation (verified against both a
-		// real cabinet and emu-vs-emu sessions):
-		//
-		// 1. NETIF_FLAG_LINK_UP (0x04) never gets set on avetcp's netif
-		//    because the link-up event path relies on real PHY interrupts.
-		//    AVE-TCP checks this flag per received frame and silently drops
-		//    everything (including the peer's TCP SYN) while it's clear.
-		// 2. avetcp leaves the netif broadcast address as 255.255.255.255.
-		//    Its destination-IP classifier tests (first_octet & 1), which
-		//    misclassifies every unicast destination as broadcast and drops
-		//    inbound SYNs before the TCP state machine. Rewriting it to the
-		//    subnet broadcast (net | ~mask) fixes classification. (Play!'s
-		//    Iop_NetDev applied the same fix for the same IRX.)
-		//
-		// The netif structure is located by pattern (MTU 1500 bytes followed
-		// by the game's static IP 192.168.0.1); both fixes are idempotent.
-		{
-			static int s_nf = 0;
-			static u8 s_lastflags = 0xfe;
-			if ((s_nf++ % 64) == 0)
-			{
-				u8* m = iopMem->Main;
-				for (u32 k = 2; k + 6 < 0x800000; k++)
-				{
-					if (m[k] == 0xdc && m[k + 1] == 0x05
-						&& m[k + 2] == 0xc0 && m[k + 3] == 0xa8 && m[k + 4] == 0x00 && m[k + 5] == 0x01)
-					{
-						const u8 fl = m[k - 2];
-						if (fl != s_lastflags)
-						{
-							s_lastflags = fl;
-							Console.WriteLn("UePCB: netif flags=0x%02x %s @ IOP 0x%x",
-								fl, (fl & 0x04) ? "LINK_UP" : "(no LINK_UP)", k - 2);
-						}
-						if (!(m[k - 2] & 0x04))
-						{
-							m[k - 2] |= 0x04;
-							Console.WriteLn("UePCB: netif flags forced LINK_UP (0x%02x->0x%02x)",
-								fl, m[k - 2]);
-						}
-						if (m[k + 6] == 0xff && m[k + 7] == 0xff && m[k + 8] == 0xff && m[k + 9] == 0xff)
-						{
-							u8 bc[4];
-							for (int i = 0; i < 4; i++)
-								bc[i] = m[k + 10 + i] | (u8)~m[k + 14 + i]; // net | ~mask
-							if (!(bc[0] == 0xff && bc[1] == 0xff && bc[2] == 0xff && bc[3] == 0xff))
-							{
-								for (int i = 0; i < 4; i++)
-									m[k + 6 + i] = bc[i];
-								Console.WriteLn("UePCB: netif bcast fix 255.255.255.255 -> %u.%u.%u.%u",
-									bc[0], bc[1], bc[2], bc[3]);
-							}
-						}
-						break;
-					}
-				}
-			}
-		}
-
-		// AN986.IRX link-check patch: the driver's link establishment routine
-		// SKIPS the "wait for link and mark device up" path when the BMSR
-		// link bit is already set at first read (it expects to observe a
-		// down->up transition on real hardware). Since our PHY reports
-		// link-up from the start, nop the branch so the driver still runs
-		// the establishment path and marks the device link-up. The patch
-		// site is identified by its unique instruction sequence:
-		//   andi v0,v0,4 / bnez v0,+skip / addiu v0,zero,0xa
-		{
-			static bool s_patched = false;
-			static int s_pc = 0;
-			if (!s_patched && (s_pc++ % 64) == 0)
-			{
-				u8* m = iopMem->Main;
-				static const u8 pat[12] = {0x04, 0x00, 0x42, 0x30, 0x15, 0x00, 0x40, 0x14, 0x0a, 0x00, 0x02, 0x24};
-				for (u32 k = 0; k + 12 < 0x800000; k++)
-				{
-					if (std::memcmp(m + k, pat, 12) == 0)
-					{
-						m[k + 4] = 0; m[k + 5] = 0; m[k + 6] = 0; m[k + 7] = 0; // bnez -> nop
-						s_patched = true;
-						Console.WriteLn("UePCB: AN986 link-check patched @ IOP 0x%x", k);
-						break;
-					}
-				}
-			}
-		}
-
-		// AVE-TCP RX dispatch gate patch: the RX dispatcher drops every frame
-		// unless the netif's state field equals 1, and the AN986 glue never
-		// reliably sets it under emulation. Nop the branch so frames always
-		// proceed to the ethertype dispatch (IP -> ip_input -> tcp_input).
-		// Identified by instruction sequence; the branch offset is relative,
-		// so the match is load-address independent.
-		{
-			static bool s_dpatched = false;
-			static int s_dpc = 0;
-			if (!s_dpatched && (s_dpc++ % 64) == 0)
-			{
-				u8* m = iopMem->Main;
-				static const u8 dpat[16] = {0x04, 0x1a, 0x63, 0x94, 0x01, 0x00, 0x02, 0x24,
-											0x30, 0x00, 0xbf, 0xaf, 0x32, 0x00, 0x62, 0x14};
-				for (u32 k = 0; k + 16 < 0x800000; k++)
-				{
-					if (std::memcmp(m + k, dpat, 16) == 0)
-					{
-						m[k + 12] = 0; m[k + 13] = 0; m[k + 14] = 0; m[k + 15] = 0; // bne -> nop
-						s_dpatched = true;
-						Console.WriteLn("UePCB: RX dispatch state-gate patched @ IOP 0x%x", k + 12);
-						break;
-					}
-				}
-			}
-		}
+		if ((s->token_count++ % 64) == 0)
+			patch_network_stack(s);
 
 		switch (p->pid)
 		{
 			case USB_TOKEN_OUT:
 			{
-				// BULK OUT (EP2): a frame the game is transmitting. The AN986
-				// driver splits frames larger than 64 bytes across multiple
-				// USB packets; the 2-byte LE length prefix tells us the full
-				// frame size, so accumulate until complete, then forward.
+				// BULK OUT (EP2): a frame the game is transmitting, as [2-byte LE
+				// length][ethernet frame]. The AN986 driver splits it across 64-byte
+				// USB packets, so collect them and forward each frame once complete.
+				// A transfer ends with a packet shorter than 64 bytes: when 2 + length
+				// is a multiple of 64, AN986.IRX sends one extra byte. That byte must
+				// not be taken as the start of the next frame, so whatever is left at
+				// the end of a transfer is dropped.
 				u8 pkt[2048];
-				int np = std::min<int>(p->buffer_size, (int)sizeof(pkt));
+				const int np = std::min<int>(p->buffer_size, (int)sizeof(pkt));
 				usb_packet_copy(p, pkt, np);
-				s->tx_accum.insert(s->tx_accum.end(), pkt, pkt + np);
+				const bool transfer_end = (np % 64) != 0 || np == 0;
+				if (!s->tx_skip)
+					s->tx_accum.insert(s->tx_accum.end(), pkt, pkt + np);
+				ScopedGuard end_of_transfer = [s, transfer_end]() {
+					if (!transfer_end)
+						return;
+					s->tx_accum.clear();
+					s->tx_skip = false;
+				};
 				if (s->tx_accum.size() > 8192)
+				{
 					s->tx_accum.clear(); // runaway safety
+					s->tx_skip = true;
+				}
 				while (s->tx_accum.size() >= 2)
 				{
-					int ethlen = s->tx_accum[0] | (s->tx_accum[1] << 8);
-					int total = 2 + ethlen;
+					const int ethlen = s->tx_accum[0] | (s->tx_accum[1] << 8);
 					if (ethlen < 14 || ethlen > 1600)
 					{
-						s->tx_accum.clear(); // bad prefix -> reset
+						s->tx_accum.clear(); // bad prefix: drop the rest of this transfer
+						s->tx_skip = true;
 						break;
 					}
-					if ((int)s->tx_accum.size() < total)
+					if (static_cast<int>(s->tx_accum.size()) < 2 + ethlen)
 						break; // wait for the rest of this frame
-					u8 buf[2048];
-					int n = std::min<int>(total, (int)sizeof(buf));
-					std::memcpy(buf, s->tx_accum.data(), n);
-					s->tx_accum.erase(s->tx_accum.begin(), s->tx_accum.begin() + total);
-					peer_send_all(s, buf + 2, ethlen);
-					static int g_oe = 0;
-					if (g_oe++ < 40 || (g_oe % 200) == 0)
-						Console.WriteLn("UePCB: OUT->peer #%d %dB ethertype=%02x%02x",
-							g_oe, ethlen, (n > 13 ? buf[12] : 0), (n > 13 ? buf[13] : 0));
+					const u8* eth = s->tx_accum.data() + 2;
+					remember_game_mac(s, eth);
+					send_frame(s, eth, ethlen);
+					static int s_out_count = 0;
+					if (s_out_count++ < 20)
+						Console.WriteLn("UePCB: OUT->peer %dB ethertype=%02x%02x src=..%02x:%02x",
+							ethlen, eth[12], eth[13], eth[10], eth[11]);
+					s->tx_accum.erase(s->tx_accum.begin(), s->tx_accum.begin() + 2 + ethlen);
 				}
 				break;
 			}
@@ -809,9 +1425,9 @@ namespace usb_uepcb
 				{
 					const int copyLen = std::min<int>(p->buffer_size, (int)frame.size());
 					usb_packet_copy(p, frame.data(), copyLen);
-					static int g_ie = 0;
-					if (g_ie++ < 40 || (g_ie % 200) == 0)
-						Console.WriteLn("UePCB: IN<-peer #%d %dB", g_ie, copyLen);
+					static int s_in_count = 0;
+					if (s_in_count++ < 20)
+						Console.WriteLn("UePCB: IN<-peer %dB", copyLen);
 				}
 				else if (ep == 3)
 				{
@@ -831,25 +1447,7 @@ namespace usb_uepcb
 	static void uepcb_handle_destroy(USBDevice* dev)
 	{
 		UePcbState* s = USB_CONTAINER_OF(dev, UePcbState, dev);
-		s->peer_stop = true;
-		{
-			std::lock_guard<std::mutex> lk(s->sock_lock);
-			if (s->listen_sock != UEPCB_INVALID_SOCKET)
-			{
-				sock_close(s->listen_sock);
-				s->listen_sock = UEPCB_INVALID_SOCKET;
-			}
-		}
-		{
-			// Close active peer connections to unblock recv loops.
-			std::lock_guard<std::mutex> lk(s->peers_lock);
-			for (socket_t p : s->peers)
-				if (p != UEPCB_INVALID_SOCKET)
-					sock_close(p);
-			s->peers.clear();
-		}
-		if (s->peer_thread.joinable())
-			s->peer_thread.join();
+		stop_transport(s);
 		delete s;
 	}
 
@@ -857,50 +1455,38 @@ namespace usb_uepcb
 	USBDevice* UePcbDevice::CreateDevice(SettingsInterface& si, u32 port, u32 subtype) const
 	{
 		UePcbState* s = new UePcbState();
-		{
-			// Role: blank PeerIP (or our own IP, see ip_is_own) = 1P/host;
-			// anything else = 2P-4P/join. Hub topology covers both 2-player
-			// and 4-player games.
-			const std::string peer = USB::GetConfigString(si, port, TypeName(), "PeerIP", "");
-			const bool has_peer = !peer.empty() && peer != "0.0.0.0";
-			s->is_host = !has_peer || ip_is_own(peer);
-			s->peer_port = USB::GetConfigInt(si, port, TypeName(), "Port", 7500);
-			if (s->is_host)
-			{
-				s->bind_ip = USB::GetConfigString(si, port, TypeName(), "BindIP", "0.0.0.0");
+		s->usb_port = port;
 #ifdef _WIN32
-				open_firewall_port(s->peer_port);
+		disable_power_throttling();
 #endif
-			}
-			else
-				s->peer_ip = peer;
+		apply_net_config(s, read_net_config(si, port, TypeName()));
 
-			// MAC: optional fixed override via MacHex, otherwise auto-generate
-			// a unique one (Namco OUI 00:90:2e + 3 random bytes). Distinct
-			// MACs per instance are required - the hub floods every frame to
-			// everyone, and a duplicate MAC would alias two players.
-			const std::string mh = USB::GetConfigString(si, port, TypeName(), "MacHex", "");
-			if (mh.size() >= 12)
-			{
-				const auto hx = [](char c) -> int {
-					if (c >= '0' && c <= '9') return c - '0';
-					if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-					if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-					return 0;
-				};
-				for (int i = 0; i < 6; i++)
-					s->mac[i] = static_cast<u8>((hx(mh[i * 2]) << 4) | hx(mh[i * 2 + 1]));
-			}
-			else
-			{
-				static std::mt19937 rng(std::random_device{}());
-				const u32 r = rng();
-				s->mac[0] = 0x00; s->mac[1] = 0x90; s->mac[2] = 0x2E;
-				s->mac[3] = static_cast<u8>(r & 0xFF);
-				s->mac[4] = static_cast<u8>((r >> 8) & 0xFF);
-				s->mac[5] = static_cast<u8>((r >> 16) & 0xFF);
-			}
+		// MAC: optional fixed override via MacHex, otherwise auto-generate
+		// a unique one (Namco OUI 00:90:2e + 3 random bytes). Distinct
+		// MACs per instance are required - the hub relays every frame to
+		// everyone, and a duplicate MAC would alias two players.
+		const std::string mh = USB::GetConfigString(si, port, TypeName(), "MacHex", "");
+		if (mh.size() >= 12)
+		{
+			const auto hx = [](char c) -> int {
+				if (c >= '0' && c <= '9') return c - '0';
+				if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+				if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+				return 0;
+			};
+			for (int i = 0; i < 6; i++)
+				s->mac[i] = static_cast<u8>((hx(mh[i * 2]) << 4) | hx(mh[i * 2 + 1]));
 		}
+		else
+		{
+			static std::mt19937 rng(std::random_device{}());
+			const u32 r = rng();
+			s->mac[0] = 0x00; s->mac[1] = 0x90; s->mac[2] = 0x2E;
+			s->mac[3] = static_cast<u8>(r & 0xFF);
+			s->mac[4] = static_cast<u8>((r >> 8) & 0xFF);
+			s->mac[5] = static_cast<u8>((r >> 16) & 0xFF);
+		}
+
 		s->dev.speed = USB_SPEED_FULL;
 		s->desc.full = &s->desc_dev;
 		s->desc.str = uepcb_strings;
@@ -921,10 +1507,7 @@ namespace usb_uepcb
 		usb_desc_init(&s->dev);
 		usb_ep_init(&s->dev);
 		uepcb_handle_reset(&s->dev);
-		s->peer_thread = std::thread(peer_thread_main, s);
-		Console.WriteLn("UePCB: netplay %s port=%d MAC=%02x:%02x:%02x:%02x:%02x:%02x",
-			s->is_host ? "HOST (1P)" : "JOIN (2P-4P)", s->peer_port,
-			s->mac[0], s->mac[1], s->mac[2], s->mac[3], s->mac[4], s->mac[5]);
+		start_transport(s);
 		return &s->dev;
 
 	fail:
@@ -942,7 +1525,62 @@ namespace usb_uepcb
 		if (!sw.DoMarker("UePcbDevice"))
 			return false;
 		sw.DoBytes(s->an986_regs, sizeof(s->an986_regs));
+		if (sw.IsReading())
+		{
+			// A frame half collected before the load is not continued by the loaded state.
+			s->tx_accum.clear();
+			s->tx_skip = false;
+		}
 		return true;
+	}
+
+	// Called whenever settings are applied (also for unrelated changes). Reconnects only when
+	// the connection settings changed, so players can switch who is 1P without restarting the
+	// emulator (a game reset does not recreate the device). The MAC and the sequence number
+	// are kept: the game already uses this MAC, and restarting the sequence at 0 could make
+	// the other players drop our next frames as duplicates.
+	void UePcbDevice::UpdateSettings(USBDevice* dev, SettingsInterface& si) const
+	{
+		UePcbState* s = USB_CONTAINER_OF(dev, UePcbState, dev);
+		const UePcbState::NetConfig c = read_net_config(si, s->usb_port, TypeName());
+		if (c == s->net_cfg)
+			return;
+		const bool bad_peer = !c.peer.empty() && !is_ipv4(c.peer);
+		if (bad_peer || !is_ipv4(c.bind))
+		{
+			if (!(c == s->net_cfg_rejected))
+			{
+				s->net_cfg_rejected = c;
+				Console.Warning("UePCB: invalid IP, connection unchanged: 1P's IP '%s', bind IP '%s'",
+					c.peer.c_str(), c.bind.c_str());
+				Host::AddKeyedOSDMessage("UePcbNet",
+					fmt::format(TRANSLATE_FS("USB", "Netplay: '{}' is not a valid IP address. Connection unchanged."),
+						bad_peer ? c.peer : c.bind),
+					Host::OSD_WARNING_DURATION);
+			}
+			return;
+		}
+
+		Console.WriteLn("UePCB: connection settings changed (1P's IP '%s' port %d -> '%s' port %d), reconnecting",
+			s->net_cfg.peer.c_str(), s->net_cfg.port, c.peer.c_str(), c.port);
+		stop_transport(s);
+		// The transport thread has stopped, no locking needed below.
+		s->net_cfg_rejected = {};
+		s->upeers.clear();
+		s->mesh_peers.clear();
+		s->rx_streams.clear();
+		s->udp_host = {};
+		s->udp_next_sid = 1;
+		{
+			std::lock_guard<std::mutex> lk(s->in_lock);
+			s->in_q.clear();
+		}
+		apply_net_config(s, c);
+		start_transport(s);
+		Host::AddKeyedOSDMessage("UePcbNet",
+			s->is_host ? std::string(TRANSLATE_SV("USB", "Netplay: this PC is now 1P (host).")) :
+						 fmt::format(TRANSLATE_FS("USB", "Netplay: connecting to 1P at {}."), s->peer_ip),
+			Host::OSD_INFO_DURATION);
 	}
 
 	std::span<const SettingInfo> UePcbDevice::Settings(u32 subtype) const
@@ -964,12 +1602,17 @@ namespace usb_uepcb
 				.default_value = "0.0.0.0"},
 			{.type = SettingInfo::Type::Integer,
 				.name = "Port",
-				.display_name = "TCP Port",
-				.description = "TCP port for the peer link (1P opens it and adds a firewall rule automatically).",
+				.display_name = "Port",
+				.description = "Port for the peer link, same value on every PC (1P opens it and adds a firewall rule automatically).",
 				.default_value = "7500",
 				.min_value = "1",
 				.max_value = "65535",
 				.step_value = "1"},
+			{.type = SettingInfo::Type::Boolean,
+				.name = "Udp",
+				.display_name = "Use UDP (recommended)",
+				.description = "Same setting on every PC. Turn off only to play with older builds, which use TCP.",
+				.default_value = "true"},
 			{.type = SettingInfo::Type::String,
 				.name = "MacHex",
 				.display_name = "MAC 12-hex (optional override)",
