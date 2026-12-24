@@ -3,6 +3,7 @@
 #include "common/ARCADE.h"
 #include "ACATA.h"
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,7 @@ private:
     u32 DetectCdDataOffset();
 
     chd_file* m_chd = nullptr;
+    std::FILE* m_fp = nullptr; // owned here: chd_open_file() does not close it
 
     ACMEDIATYPE m_type = ACMEDIATYPE::ACUNK;
 

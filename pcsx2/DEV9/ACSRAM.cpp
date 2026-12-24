@@ -16,22 +16,25 @@ bool LockSave = false; //why? because I dont wanna wipe an SRAM image that alrea
 
 int ACSRAM::ReadFile() {
     Error error;
-    FILE* FD = std::fopen(ACSRAM::filepath.c_str(), "r+b");
+    // OpenCFile (not std::fopen) so a path with non-ASCII characters opens on Windows too.
+    // It opens without write sharing, so the file is closed again right after reading.
+    FILE* FD = FileSystem::OpenCFile(ACSRAM::filepath.c_str(), "rb", &error);
     if (FD) {
-        // unlike PS2 NVRAM, which we can do a generic damage/invalid detection attempt. 
+        // unlike PS2 NVRAM, which we can do a generic damage/invalid detection attempt.
         // ACSRAM is per-game, and not all of them strongly check if it has valid data
         // this is even problematic on real hardware, where such games can behave erratically when ran on a machine whose ACSRAM has payload of another game
         if (std::fread(compbuf, sizeof(compbuf), 1, FD) == 1) {
+            std::fclose(FD);
             std::memcpy(ACSRAM::buffer, compbuf, ACSRAM_MAX_SIZE);
             Console.WriteLn(Color_StrongCyan, "%-16s OK", __FUNCTION__);
             return 1;
         } else {
             Console.ErrorFmt("ACSRAM: Could not read all the data. locking save");
-            LockSave = true; // file opened but failed to read? forbid from saving 
+            LockSave = true; // file opened but failed to read? forbid from saving
         }
 	    std::fclose(FD);
     } else {
-        Console.ErrorFmt("ACSRAM: Could not open input image file {} '{}'", errno, strerror(errno));
+        Console.ErrorFmt("ACSRAM: Could not open input image file '{}': {}", ACSRAM::filepath, error.GetDescription());
     }
     Console.Warning("ACSRAM: failed to read SRAM. Preparing blank buffer");
     ACSRAM::Clear(0x0);
@@ -45,12 +48,12 @@ int ACSRAM::WriteFile() {
         return 0;
     }
 	Error error;
-    FILE* FD = std::fopen(ACSRAM::filepath.c_str(), "r+b");
+    FILE* FD = FileSystem::OpenCFile(ACSRAM::filepath.c_str(), "r+b");
     if (!FD) {
-        FD = std::fopen(ACSRAM::filepath.c_str(), "w+b"); 
+        FD = FileSystem::OpenCFile(ACSRAM::filepath.c_str(), "w+b", &error);
         if (!FD) {
-            Console.ErrorFmt("ACSRAM: Could not open output image file {} '{}'", errno, strerror(errno));
-            return errno;
+            Console.ErrorFmt("ACSRAM: Could not open output image file '{}': {}", ACSRAM::filepath, error.GetDescription());
+            return EIO;
         }
     }
 

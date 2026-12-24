@@ -161,10 +161,11 @@ int ACATA::TH::IO_OpenImage() {
 		} else return EIO;
 		Console.WriteLn("%s: CHD image opened ok", __FUNCTION__);
 	} else {
-    	ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "r+b");
+		// OpenCFile (not std::fopen) so a path with non-ASCII characters opens on Windows too.
+    	ACATA::TH::IMAGE = FileSystem::OpenCFile(ACATA::imgpath.c_str(), "r+b");
 
 		if (!ACATA::TH::IMAGE)
-			ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "rb");
+			ACATA::TH::IMAGE = FileSystem::OpenCFile(ACATA::imgpath.c_str(), "rb");
 
 		if (!ACATA::TH::IMAGE) {
 			Console.ErrorFmt("{}> fail to fopen '{}' w/ error {} '{}'", __FUNCTION__, ACATA::imgpath, errno, strerror(errno));
