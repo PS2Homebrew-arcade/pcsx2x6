@@ -800,7 +800,7 @@
     <ClCompile Include="PINE.cpp">
       <Filter>System</Filter>
     </ClCompile>
-    <ClCompile Include="FW.cpp">
+    <ClCompile Include="FireWire.cpp">
       <Filter>System\Ps2\Iop\FW</Filter>
     </ClCompile>
     <ClCompile Include="SPU2\spu2.cpp">
@@ -1787,7 +1787,7 @@
     <ClInclude Include="PINE.h">
       <Filter>System\Include</Filter>
     </ClInclude>
-    <ClInclude Include="FW.h">
+    <ClInclude Include="FireWire.h">
       <Filter>System\Ps2\Iop\FW</Filter>
     </ClInclude>
     <ClInclude Include="SPU2\spu2.h">

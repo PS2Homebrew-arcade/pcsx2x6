@@ -6,6 +6,7 @@
 #include "Hardware.h"
 #include "SPU2/spu2.h"
 #include "USB/USB.h"
+#include "FireWire.h"
 
 #include "common/WrappedMemCopy.h"
 
@@ -52,6 +53,7 @@ void hwReset()
 	vif1Reset();
 	gif_fifo.init();
 	USBreset();
+	FWreset();
 }
 
 __fi uint intcInterrupt()

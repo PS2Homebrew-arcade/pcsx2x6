@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "CDVD/CDVD.h"
+#include "FireWire.h"
 #include "CDVD/Ps1CD.h"
 #include "CDVD/CDVD_internal.h"
 #include "CDVD/IsoReader.h"
@@ -2617,6 +2618,7 @@ static void cdvdWrite16(u8 rt) // SCOMMAND
 					cdvd.SCMDResultBuff[7] = 0xB9;
 					cdvd.SCMDResultBuff[8] = 0x86;
 				}
+				FWAdjustILinkID(&cdvd.SCMDResultBuff[1]);
 				break;
 
 			case 0x13: // sceCdWriteILinkID (8:1)
