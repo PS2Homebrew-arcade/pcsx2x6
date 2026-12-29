@@ -1,0 +1,66 @@
+{
+    "data": [
+        {
+            "version": "v0.4.3",
+            "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/tag/v0.4.3",
+            "semverMajor": 0,
+            "semverMinor": 4,
+            "semverPatch": 3,
+            "description": "- [USB: pad short UE PCB Ethernet frames](https://github.com/PS2Homebrew-arcade/pcsx2x6/pull/181)\n\n----",
+            "assets": {
+                "Linux": [
+                    {
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.4.3/pcsx2x6-v0.4.3-linux-appimage-x64-Qt.AppImage",
+                        "displayName": "pcsx2x6-v0.4.3-linux-appimage-x64-Qt.AppImage",
+                        "additionalTags": [
+                            "x64",
+                            "Qt"
+                        ],
+                        "downloadCount": 12,
+                        "size": 62679544
+                    },
+                    {
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.4.3/pcsx2x6-v0.4.3-linux-flatpak-x64-Qt.flatpak",
+                        "displayName": "pcsx2x6-v0.4.3-linux-flatpak-x64-Qt.flatpak",
+                        "additionalTags": [
+                            "x64",
+                            "Qt"
+                        ],
+                        "downloadCount": 13,
+                        "size": 30154896
+                    }
+                ],
+                "Windows": [
+                    {
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.4.3/pcsx2x6-v0.4.3-windows-x64-Qt-symbols.7z",
+                        "displayName": "pcsx2x6-v0.4.3-windows-x64-Qt-symbols.7z",
+                        "additionalTags": [
+                            "x64",
+                            "Qt",
+                            "symbols"
+                        ],
+                        "downloadCount": 12,
+                        "size": 21440707
+                    },
+                    {
+                        "url": "https://github.com/PS2Homebrew-arcade/pcsx2x6/releases/download/v0.4.3/pcsx2x6-v0.4.3-windows-x64-Qt.7z",
+                        "displayName": "pcsx2x6-v0.4.3-windows-x64-Qt.7z",
+                        "additionalTags": [
+                            "x64",
+                            "Qt"
+                        ],
+                        "downloadCount": 19,
+                        "size": 27097148
+                    }
+                ]
+            },
+            "type": 2,
+            "prerelease": true,
+            "createdAt": "2026-12-29T15:19:38Z",
+            "publishedAt": "2026-12-29T15:36:32Z"
+        }
+    ],
+    "pageInfo": {
+        "total": 1
+    }
+}
