@@ -14,6 +14,7 @@
 #include "SettingWidgetBinder.h"
 #include "Debugger/Docking/DockManager.h"
 #include "Settings/AchievementLoginDialog.h"
+#include "Settings/CardEditDialog.h"
 #include "Settings/ControllerSettingsWindow.h"
 #include "Settings/GameListSettingsWidget.h"
 #include "Settings/InterfaceSettingsWidget.h"
@@ -25,6 +26,7 @@
 #include "ShortcutCreationDialog.h"
 #endif
 
+#include "pcsx2/DEV9/ACCardReader.h"
 #include "pcsx2/Achievements.h"
 #include "pcsx2/CDVD/CDVDcommon.h"
 #include "pcsx2/CDVD/CDVDdiscReader.h"
@@ -365,6 +367,7 @@ void MainWindow::connectSignals()
 	connect(m_ui.actionAbout, &QAction::triggered, this, &MainWindow::onAboutActionTriggered);
 	connect(m_ui.actionCheckForUpdates, &QAction::triggered, this, [this]() { checkForUpdates(true, true); });
 	connect(m_ui.actionOpenDataDirectory, &QAction::triggered, this, &MainWindow::onToolsOpenDataDirectoryTriggered);
+	connect(m_ui.actionCardEditor, &QAction::triggered, this, &MainWindow::onToolsCardEditorTriggered);
 	connect(m_ui.actionCoverDownloader, &QAction::triggered, this, &MainWindow::onToolsCoverDownloaderTriggered);
 	connect(m_ui.actionGridViewShowTitles, &QAction::triggered, m_game_list_widget, &GameListWidget::setShowCoverTitles);
 	connect(m_ui.actionGridViewZoomIn, &QAction::triggered, m_game_list_widget, [this]() {
@@ -1911,6 +1914,13 @@ void MainWindow::onToolsOpenDataDirectoryTriggered()
 {
 	const QString path(QString::fromStdString(EmuFolders::DataRoot));
 	QtUtils::OpenURL(this, QUrl::fromLocalFile(path));
+}
+
+void MainWindow::onToolsCardEditorTriggered()
+{
+	// The running game's cards, else the first game's.
+	CardEditDialog dlg(this, ACCardReader::GetStatus().serial);
+	dlg.exec();
 }
 
 void MainWindow::onToolsCoverDownloaderTriggered()

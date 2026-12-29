@@ -324,9 +324,9 @@ static void BackupCardFile(const std::string& source, const std::string& stamp)
 // Opt-in (KeepOriginalBin): an old .bin card's own file, kept as backups/<name>.bin when it is
 // converted. Outside the 5-backup rotation and never overwritten, so the card can always go back
 // to the old format.
-static void KeepOriginalCard(const std::string& bin)
+static void KeepOriginalCard(const std::string& bin, bool keep = EmuConfig.Arcade.CardReaderKeepOriginal)
 {
-	if (!EmuConfig.Arcade.CardReaderKeepOriginal)
+	if (!keep)
 		return;
 	const std::string dir = Path::Combine(Path::GetDirectory(bin), "backups");
 	const std::string dest = Path::Combine(dir, Path::GetFileName(bin));
@@ -404,6 +404,39 @@ bool ACCardReader::DeleteCard(const std::string& dir, std::string_view name, Err
 	}
 	ReplacePreselectedCard(path, {});
 	return true;
+}
+
+std::string ACCardReader::EditCard(const std::string& path, std::vector<u8> data, RGBA8Image front, RGBA8Image back, bool keep_original, Error* error)
+{
+	// A card on a reader is saved again from memory on eject, with its old art.
+	if (CardInUse(Path::GetFileName(path)))
+	{
+		Error::SetStringView(error, "Remove the card from the reader first.");
+		return {};
+	}
+	ACCardFile::Card card;
+	if (!ACCardFile::Load(path, &card, error))
+		return {};
+	card.data = std::move(data);
+	card.front = std::move(front);
+	card.back = std::move(back);
+
+	const std::string save = ACCardFile::SavePath(path);
+	const bool convert = save != path;
+	const std::string stamp = CardTimeStamp();
+	if (convert)
+		KeepOriginalCard(path, keep_original);
+	for (const std::string& f : convert ? ACCardFile::LegacyFiles(path) : std::vector<std::string>{path})
+		BackupCardFile(f, stamp);
+	if (!ACCardFile::Save(save, card, error))
+		return {};
+	if (convert)
+	{
+		for (const std::string& f : ACCardFile::LegacyFiles(path))
+			FileSystem::DeleteFilePath(f.c_str());
+		ReplacePreselectedCard(path, save);
+	}
+	return save;
 }
 
 static std::atomic<u16> s_port_out{0}; // EXCARD reader latch: bit7 routes the UART to reader 2 (read by the UI too)

@@ -6,6 +6,8 @@
 #include "ACSanwaCrp.h"
 #include "Config.h"
 
+#include "common/Image.h"
+
 #include <memory>
 #include <span>
 #include <string>
@@ -87,6 +89,12 @@ namespace ACCardReader
 	// Writes a fresh card image the game will accept as unissued, for 'region' when the game has regions
 	// (ignored otherwise). Returns the full path. I hate this.
 	std::string CreateCard(std::string_view serial, const std::string& dir, std::string_view name, u8 region);
+
+	// Rewrites a card with new data and new front and back art (an invalid image = plain white); its print
+	// stays as it is. The old files are backed up; an older .bin card is converted to the card format (its
+	// original kept in backups/ when keep_original). Not while the card is on a reader. Returns the
+	// card's path afterwards (a converted card's new name), empty on error.
+	std::string EditCard(const std::string& path, std::vector<u8> data, RGBA8Image front, RGBA8Image back, bool keep_original, Error* error);
 
 	// A card and the files that go with it (an old .bin card's print and art, an external
 	// reader's .meta and render) are renamed, or moved to backups/, together. Not while the card

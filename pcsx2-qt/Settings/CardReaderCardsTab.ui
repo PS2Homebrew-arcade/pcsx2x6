@@ -454,6 +454,13 @@
          </widget>
         </item>
         <item>
+         <widget class="QPushButton" name="edit">
+          <property name="text">
+           <string>Edit</string>
+          </property>
+         </widget>
+        </item>
+        <item>
          <widget class="QPushButton" name="remove">
           <property name="text">
            <string>Delete</string>

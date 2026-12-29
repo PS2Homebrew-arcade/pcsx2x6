@@ -71,6 +71,8 @@ target_sources(pcsx2-qt PRIVATE
 	Settings/BIOSSettingsWidget.ui
 	Settings/CardReaderCardsTab.ui
 	Settings/CardReaderConfigTab.ui
+	Settings/CardEditDialog.cpp
+	Settings/CardEditDialog.h
 	Settings/CardReaderSettingsWidget.cpp
 	Settings/CardReaderSettingsWidget.h
 	Settings/ControllerBindingWidget_DualShock2.ui
