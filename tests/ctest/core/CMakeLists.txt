@@ -1,6 +1,7 @@
 add_pcsx2_test(core_test
 	patch_tests.cpp
 	namco_ic_card_tests.cpp
+	druaga_ic_card_tests.cpp
 	sanwa_crp_tests.cpp
 	card_file_tests.cpp
 	MockMemoryInterface.h

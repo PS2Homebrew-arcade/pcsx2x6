@@ -304,10 +304,13 @@ bool ACCardFile::Load(const std::string& path, Card* card, Error* error)
 bool ACCardFile::Save(const std::string& path, const Card& card, Error* error)
 {
 	std::optional<std::vector<u8>> file = Pack(card, error);
-	if (!file)
-		return false;
+	return file && SaveRaw(path, *file, error);
+}
+
+bool ACCardFile::SaveRaw(const std::string& path, std::span<const u8> data, Error* error)
+{
 	const std::string temp = path + ".tmp";
-	if (!FileSystem::WriteBinaryFile(temp.c_str(), file->data(), file->size()) ||
+	if (!FileSystem::WriteBinaryFile(temp.c_str(), data.data(), data.size()) ||
 		!FileSystem::RenamePath(temp.c_str(), path.c_str(), error))
 	{
 		if (error && !error->IsValid())

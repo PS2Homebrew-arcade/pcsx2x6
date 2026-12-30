@@ -339,6 +339,7 @@ set(pcsx2DEV9Sources
 set(pcsx2DEV9Headers
 	DEV9/ACCardFile.h
 	DEV9/ACCardReader.h
+	DEV9/ACDruagaICCard.h
 	DEV9/ACMnFlash.h
 	DEV9/ACNamcoICCard.h
 	DEV9/ACSanwaCrp.h

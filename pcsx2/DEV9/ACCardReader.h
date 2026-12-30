@@ -34,6 +34,7 @@ namespace ACCardReader
 	{
 		SanwaCRP, // STX/ETX frames, ACK/ENQ polling (CRP-1231 family)
 		Excard, // Namco IC R/W on the EXCARD board, with the 0x10200000 sensor port
+		DruagaIC, // STX/ETX frames with CR LF, one 0x300-byte IC card image (Druaga Online)
 	};
 
 	// The board or mech the game drives.
@@ -42,6 +43,7 @@ namespace ACCardReader
 		C1231LR, // Sanwa CRP-1231LR reader-printer with card dispenser
 		C1231BR, // Sanwa CRP-1231BR (LR plus motorized shutter)
 		EXCARD, // Namco EXCARD board driving the IC card R/W (Super Dragon Ball Z, Tekken)
+		ICU, // IC card R/W with a card transport (Druaga Online, the game's CAcIcCardICU)
 	};
 
 	using Backend = ArcadeCardBackend;
@@ -59,7 +61,7 @@ namespace ACCardReader
 		u8 readers; // readers on the cabinet (one per player)
 		bool shutter; // motorized card shutter wired to the JVS I/O board (motor on GPO, sensors on switches)
 		bool native; // has a native emulation
-		u32 card_size; // card image size in bytes, 0 = not applicable
+		u32 card_size; // card image size in bytes for new cards, 0 = new cards cannot be made
 		const char* pipe; // default pipe name
 	};
 
@@ -82,6 +84,10 @@ namespace ACCardReader
 	std::vector<std::string> ListCards(const std::string& dir);
 
 	bool HasCardRegions(std::string_view serial);
+	// The reader takes a second card stacked on the first one (EXCARD IC readers).
+	bool CanStackCards(std::string_view serial);
+	// The reader converts an older .bin card to .card.png on its first write.
+	bool ConvertsBinCards(std::string_view serial);
 	int GetCardRegion(const std::string& path);
 
 	// Writes a fresh card image the game will accept as unissued, for 'region' when the game has regions
@@ -102,8 +108,9 @@ namespace ACCardReader
 	void CheckForConfigChanges(const Pcsx2Config& old_config);
 
 	// Native readers only. CPU thread (use Host::RunOnCPUThread from the UI). 
-	// An IC reader takes one card or two different ones, and they must be inserted together; eject takes them all.
+	// An EXCARD IC reader takes one card or two different ones, and they must be inserted together; eject takes them all.
 	// A Sanwa reader can only take one card at a time.
+	// The Druaga reader takes one card. Eject works only until the reader draws the card in; then the game returns it.
 	bool InsertCard(u32 slot, std::span<const std::string> paths);
 	bool EjectCard(u32 slot);
 

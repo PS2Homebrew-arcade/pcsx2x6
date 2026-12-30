@@ -161,17 +161,16 @@ static void HotkeySelectCard(u32 slot, int delta)
 		fmt::format(TRANSLATE_FS("Hotkeys", "Pre-selected card {} for card reader {}."), cards[index], slot + 1), Host::OSD_QUICK_DURATION);
 }
 
-// IC readers: the second card stacked on the pre-selected one (skill inheritance) cycles through this
+// EXCARD IC readers: the second card stacked on the pre-selected one (skill inheritance) cycles through this
 // game's other cards, then back to none.
 static void HotkeySelectSecondCard(u32 slot)
 {
 	const ACCardReader::Status st = ACCardReader::GetStatus();
 	if (!CardReaderIsNative(st))
 		return;
-	const ACCardReader::ReaderInfo* info = ACCardReader::GetReaderInfo(st.serial);
 	const std::vector<std::string> cards = ACCardReader::ListCards(st.card_dir);
 	const size_t first = PreselectedIndex(slot, st, cards);
-	if (!info || info->media != ACCardReader::Media::IC || first == cards.size())
+	if (!ACCardReader::CanStackCards(st.serial) || first == cards.size())
 		return;
 	const std::string second = ACCardReader::GetPreselectedCard(slot, 1);
 	size_t i = 0;
@@ -197,9 +196,10 @@ static void HotkeyInsertCard(u32 slot)
 		HotkeySelectCard(slot, 0); // pre-selects the first card, or reports empty folder
 	if (cards.empty())
 		return;
-	// The pre-selected card, and the second card stacked on it if that one is also this game's.
+	// The pre-selected card, and the second card stacked on it if the reader takes one and it is also this game's.
 	std::vector<std::string> paths = ACCardReader::GetPreselectedCards(slot);
-	if (paths.size() > 1 && std::find(cards.begin(), cards.end(), Path::GetFileName(paths[1])) == cards.end())
+	if (paths.size() > 1 &&
+		(!ACCardReader::CanStackCards(st.serial) || std::find(cards.begin(), cards.end(), Path::GetFileName(paths[1])) == cards.end()))
 		paths.pop_back();
 	std::string names(Path::GetFileName(paths[0]));
 	if (paths.size() > 1)
