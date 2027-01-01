@@ -445,6 +445,7 @@ void ControllerSettingsWindow::createWidgets()
 
 	// load mtap settings
 	const std::array<bool, 2> mtap_enabled = {{getBoolValue("Pad", "MultitapPort1", false), getBoolValue("Pad", "MultitapPort2", false)}};
+	const bool ps2_ports = getBoolValue("Pad", "EnablePS2Ports", false);
 
 	// we reorder things a little to make it look less silly for mtap
 	static constexpr const std::array<u32, MAX_PORTS> mtap_port_order = {{0, 2, 3, 4, 1, 5, 6, 7}};
@@ -477,8 +478,9 @@ void ControllerSettingsWindow::createWidgets()
 		item->setIcon(m_port_bindings[global_slot]->getIcon());
 		item->setData(Qt::UserRole, QVariant(global_slot));
 		m_ui.settingsCategory->addItem(item);
-		// Arcade input is in the JVS Controls tab; hide the controller-port entries (the widget stays built to keep the row index mapping).
-		item->setHidden(true);
+		// Arcade games read the JVS Controls tab; the controller ports are for homebrew and OPL, which use PADMAN.
+		// Hidden ports keep their widget, so the row index mapping holds.
+		item->setHidden(!ps2_ports);
 	}
 
 	// USB ports

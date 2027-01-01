@@ -48,6 +48,7 @@ ControllerGlobalSettingsWidget::ControllerGlobalSettingsWidget(QWidget* parent, 
 
 	ControllerSettingWidgetBinder::BindWidgetToInputProfileBool(sif, m_ui.multitapPort1, "Pad", "MultitapPort1", false);
 	ControllerSettingWidgetBinder::BindWidgetToInputProfileBool(sif, m_ui.multitapPort2, "Pad", "MultitapPort2", false);
+	ControllerSettingWidgetBinder::BindWidgetToInputProfileBool(sif, m_ui.enablePS2Ports, "Pad", "EnablePS2Ports", false);
 
 #ifdef _WIN32
 	ControllerSettingWidgetBinder::BindWidgetToInputProfileBool(sif, m_ui.enableXInputSource, "InputSources", "XInput", false);
@@ -90,7 +91,7 @@ ControllerGlobalSettingsWidget::ControllerGlobalSettingsWidget(QWidget* parent, 
 		m_ui.profileSettings = nullptr;
 	}
 
-	for (QCheckBox* cb : {m_ui.multitapPort1, m_ui.multitapPort2})
+	for (QCheckBox* cb : {m_ui.multitapPort1, m_ui.multitapPort2, m_ui.enablePS2Ports})
 		connect(cb, &QCheckBox::checkStateChanged, this, [this]() { emit bindingSetupChanged(); });
 
 	updateSDLOptionsEnabled();

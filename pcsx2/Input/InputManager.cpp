@@ -1825,11 +1825,13 @@ void InputManager::ReloadBindings(SettingsInterface& si, SettingsInterface& bind
 	AddHotkeyBindings(hotkey_binding_si, is_hotkey_profile);
 	AddJVSBindings(binding_si, is_binding_profile);
 
-	// S246/S256 cabinets have no DS2 controller — pad bindings are mirrored to JVS above.
-	// AddPadBindings is not called: the emulated DualShock2 receives no input,
-	// matching real hardware where the controller ports are empty.
-	// for (u32 pad = 0; pad < Pad::NUM_CONTROLLER_PORTS; pad++)
-	// 	AddPadBindings(binding_si, pad, is_binding_profile);
+	// Arcade games read JVS (above); The pad ports are opt-in, mainly for homebrew or games that use PADMAN. 
+	// The binding map is a multimap, so a key bound to both a JVS input and a pad button drives both.
+	if (binding_si.GetBoolValue("Pad", "EnablePS2Ports", false))
+	{
+		for (u32 pad = 0; pad < Pad::NUM_CONTROLLER_PORTS; pad++)
+			AddPadBindings(binding_si, pad, is_binding_profile);
+	}
 
 	constexpr float ui_ctrl_range = 100.0f;
 	constexpr float pointer_sensitivity = 0.05f;
